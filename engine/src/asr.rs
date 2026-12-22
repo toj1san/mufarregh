@@ -4,7 +4,7 @@ use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 use whisper_rs::*;
 
 /// أسلوب الكتابة المطلوب. تُمرَّر مع كل نافذة لأن أثرها يزول بعد 30 ثانية (docs/comparison.md).
-pub const MIXED: &str = "افتح الـ laptop وشغّل الـ browser، وبعدين أرسل الـ link في الـ group. Okay, sounds good، وش رايك؟";
+pub const MIXED: &str = "افتح الـ laptop وشغّل الـ browser، وبعدين أرسل الـ link في الـ group. عندي call مع الـ manager بخصوص الـ project، والـ report فيه error. Okay, sounds good، وش رايك؟";
 const GHOSTS: [&str; 8] = ["نانسي قنقر", "اشتركوا في القناة", "لا تنسوا الاشتراك", "amara.org", "thanks for watching", "thank you for watching", "sous-titres réalisés", "subtitles by"];
 const WIN: usize = 28 * SR;
 
@@ -51,15 +51,18 @@ impl Asr {
         Ok(v)
     }
 
-    fn arabic_somewhere(&mut self, wins: &[Window]) -> Result<bool, WhisperError> {
-        let ar = get_lang_id("ar").unwrap_or(0) as usize;
-        // كل فحص يكلف مرور مشفّر كامل، فنكتفي بثلاث عينات ونتوقف عند أول عربي
-        for w in wins.iter().step_by(wins.len().div_ceil(3).max(1)) {
-            self.state.pcm_to_mel(&w.pcm, self.threads as usize)?;
-            let (_, probs) = self.state.lang_detect(0, self.threads as usize)?;
-            if probs.get(ar).copied().unwrap_or(0.0) >= 0.10 {
-                return Ok(true);
-            }
+    /// هل يظهر العربي في النافذة التي فُرّغت للتو؟ نتيجة المشفّر محفوظة، فالفحص شبه مجاني.
+    fn arabic_now(&mut self) -> Result<bool, WhisperError> {
+        let (_, probs) = self.state.lang_detect(0, self.threads as usize)?;
+        Ok(probs.get(get_lang_id("ar").unwrap_or(0) as usize).copied().unwrap_or(0.0) >= 0.10)
+    }
+
+    /// يفحص نافذتين أخريين قبل الحكم بأن الملف كله بلا عربي.
+    fn arabic_later(&mut self, wins: &[Window]) -> Result<bool, WhisperError> {
+        for i in [wins.len() / 3, wins.len() * 2 / 3] {
+            if i == 0 { continue }
+            self.state.pcm_to_mel(&wins[i].pcm, self.threads as usize)?;
+            if self.arabic_now()? { return Ok(true) }
         }
         Ok(false)
     }
@@ -73,15 +76,15 @@ impl Asr {
             return Ok(false);
         }
         let terms: String = terms.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
-        let (lang, prompt) = match lang {
-            "mixed" => {
-                let l = if wins.is_empty() || self.arabic_somewhere(&wins)? { Some("ar") } else { Some("auto") };
-                (l, format!("{MIXED} {terms}"))
-            }
-            l => (Some(l), terms),
-        };
+        let mixed = lang == "mixed";
+        let prompt = if mixed { format!("{MIXED} {terms}") } else { terms };
         let prompt = prompt.trim();
-        for w in &wins {
+        // المختلط يبدأ بالعربية (الأدق للكلام المختلط)، ويتحول إلى الكشف التلقائي إن خلا الملف من العربي
+        let mut lang = if mixed { "ar" } else { lang };
+        let turbo = self.ctx.model_n_text_layer() <= 6;
+        let mut i = 0;
+        while i < wins.len() {
+            let w = &wins[i];
             if cancel.load(Ordering::Relaxed) {
                 return Ok(false);
             }
@@ -91,7 +94,8 @@ impl Asr {
             };
             let mut p = FullParams::new(strat);
             p.set_n_threads(self.threads);
-            p.set_language(lang);
+            if self.quality == Quality::Fast || !turbo { p.set_audio_ctx(audio_ctx(w.pcm.len())) }
+            p.set_language(Some(lang));
             p.set_translate(false);
             p.set_no_context(true);
             p.set_initial_prompt(prompt);
@@ -110,6 +114,10 @@ impl Asr {
                 return Ok(false);
             }
             r?;
+            if mixed && i == 0 && lang == "ar" && !self.arabic_now()? && !self.arabic_later(&wins)? {
+                lang = "auto"; // تُعاد النافذة الأولى بلغتها
+                continue;
+            }
             let mut last = String::new();
             for s in self.state.as_iter() {
                 let t = s.to_str_lossy()?.trim().to_string();
@@ -123,10 +131,17 @@ impl Asr {
                 last = t;
             }
             on(0.0, 0.0, "", w.map.last().map_or(0.0, |m| (m.1 + m.2) as f64 / SR as f64));
+            i += 1;
         }
-        let _ = &self.ctx;
         Ok(true)
     }
+}
+
+/// طول سياق المشفّر (وحدة = 20 ميلي ثانية) على قدر النافذة بدل 30 ثانية كاملة: يسرّع المقاطع القصيرة كثيرًا.
+/// قيس على large-v3 بلا نقص في الدقة. نموذج turbo يخطئ أكثر معه، فلا يُستخدم له إلا في وضع «الأسرع».
+fn audio_ctx(samples: usize) -> i32 {
+    let n = (samples / 320 + 200).max(800).next_multiple_of(50);
+    if n >= 1500 { 0 } else { n as i32 }
 }
 
 unsafe extern "C" fn aborted(flag: *mut std::ffi::c_void) -> bool {

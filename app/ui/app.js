@@ -13,14 +13,16 @@ const el = (t, p = {}, ...c) => { const e = Object.assign(document.createElement
 const clock = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), p = n => String(n).padStart(2, '0'); return (h ? h + ':' + p(m) : p(m)) + ':' + p(s % 60); };
 const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' جيجابايت' : Math.round(n / 1e6) + ' ميجابايت';
 /** الامتداد وما يلاصقه يبقى من اليسار لليمين داخل الأسماء العربية */
-const nice = n => n.replace(/[A-Za-z0-9][A-Za-z0-9._()\-]*\.[A-Za-z0-9]+$/, '\u2066$&\u2069');
+const nice = n => n.replace(/[A-Za-z0-9(][A-Za-z0-9._()\-]*\.[A-Za-z0-9]+$/, '\u2066$&\u2069');
 const mins = n => n === 2 ? 'دقيقتين' : n <= 10 ? n + ' دقائق' : n + ' دقيقة';
 let flashT; const flash = t => { $('#flash').textContent = t; clearTimeout(flashT); flashT = setTimeout(() => $('#flash').textContent = '', 6000); };
 function notice(t) { $('#notice').textContent = t || ''; $('#notice').hidden = !t; }
 const fail = e => ask('تعذّر إكمال العملية', String(e), [], [['حسنًا', 1]]);
 
 /** نافذة سؤال. آخر زر هو الرجوع وهو نتيجة Escape. */
-function ask(title, text, items, buttons) {
+let askQ = Promise.resolve();
+function ask(...a) { return askQ = askQ.then(() => askNow(...a)); } // سؤال واحد في كل مرة
+function askNow(title, text, items, buttons) {
   return new Promise(res => {
     const d = $('#ask'), last = buttons.at(-1)[1]; let out = last;
     $('#askTitle').textContent = title; $('#askText').textContent = text;
@@ -43,7 +45,7 @@ let saveT = Promise.resolve();
 function set(o) { Object.assign(S, o); look(); fill(); saveT = saveT.then(() => invoke('save_settings', { settings: S })).then(r => { B.modelReady = r.modelReady; sync(); }).catch(fail); return saveT; }
 function fill() {
   $('#lang').value = S.lang; if (document.activeElement !== $('#terms')) $('#terms').value = S.terms;
-  for (const n of ['theme', 'quality', 'accel']) $$(`input[name=${n}]`).forEach(i => i.checked = i.value === S[n]);
+  for (const n of ['theme', 'quality', 'accel', 'updates']) $$(`input[name=${n}]`).forEach(i => i.checked = i.value === S[n]);
   $$('input[name=fmt]').forEach(i => i.checked = S.formats.includes(i.value));
   for (const n of ['stamps', 'awake', 'open_folder']) $('#' + n).checked = S[n];
   $('#font').value = S.font; $('#fontOut').textContent = S.font; $('#threads').value = S.threads; $('#conflict').value = S.conflict;
@@ -97,16 +99,22 @@ listen('download', async ({ payload: p }) => {
 /* ---------- الملفات ---------- */
 async function add(paths) {
   if (!paths?.length) return;
-  const r = await invoke('expand', { paths }); let first;
+  const r = await invoke('expand', { paths }); let first, again = 0;
   for (const f of r.files) {
-    if (jobs.some(j => j.path === f.path)) continue;
+    const old = jobs.find(j => j.path.toLowerCase() === f.path.toLowerCase());
+    if (old) { // أُرفق مرة ثانية: يعود إلى الانتظار ليُحوَّل من جديد
+      first ??= old; again++;
+      if (old !== run && old.state !== 'waiting') { const auto = run && !old.dirty; status(old, 'waiting', auto ? 'أُضيف مرة أخرى، يُحوَّل بعد الحالي' : 'أُضيف مرة أخرى، اضغط تحويل'); if (auto) queue.push(old); }
+      continue;
+    }
     const j = { id: nextId++, ...f, state: 'waiting', status: run ? 'في الانتظار، يُحوَّل بعد الحالي' : 'في الانتظار', segs: [], saved: [], text: null, dirty: false, duration: 0, pct: 0 };
     jobs.push(j); first ??= j; if (run) queue.push(j);
   }
-  draw(); if (first && !run) await select(first);
+  draw(); if (first) { first.li.scrollIntoView({ block: 'nearest' }); if (!run) await select(first); }
+  if (again) flash(first === run ? 'هذا الملف يُحوَّل الآن' : 'الملف موجود في القائمة، وسيُحوَّل من جديد');
   if (r.bad.length) ask('ملفات غير مدعومة', 'لم تُضف هذه الملفات لأنها ليست صوتًا أو فيديو مدعومًا:', r.bad, [['حسنًا', 1]]);
 }
-async function browse() { add(await dialog.open({ title: 'اختر المقاطع', multiple: true, filters: [{ name: 'صوت وفيديو', extensions: B.exts }] })); }
+async function browse() { await add(await dialog.open({ title: 'اختر المقاطع', multiple: true, filters: [{ name: 'صوت وفيديو', extensions: B.exts }] })); }
 async function drop(j) {
   if (j === run) return;
   stash(); if (j.dirty && !await ask('تعديلات غير محفوظة', 'عدّلت هذا النص ولم تحفظه. هل تزيله من القائمة؟', [j.name], [['إزالة دون حفظ', true], ['رجوع', false]])) return;
@@ -161,10 +169,16 @@ function sync() {
 /* ---------- التحويل ---------- */
 async function start() {
   stash();
-  let todo = jobs.filter(j => j.state !== 'done');
+  let todo = jobs.filter(j => j.state === 'waiting');
+  if (!todo.length) todo = jobs.filter(j => j.state !== 'done'); // إعادة ما فشل أو أُلغي
   if (!todo.length) {
-    if (!cur || !await ask('إعادة التحويل', 'كل الملفات محوّلة. هل تعيد تحويل هذا الملف بالإعدادات الحالية؟' + (cur.dirty ? ' ستفقد تعديلاتك غير المحفوظة عليه.' : ''), [cur.name], [['إعادة التحويل', true], ['رجوع', false]])) return;
+    cur ?? await select(jobs[0]);
+    if (!await ask('إعادة التحويل', 'كل الملفات محوّلة. هل تعيد تحويل هذا الملف بالإعدادات الحالية؟' + (cur.dirty ? ' ستفقد تعديلاتك غير المحفوظة عليه.' : ''), [cur.name], [['إعادة التحويل', true], ['رجوع', false]])) return;
     todo = [cur];
+  }
+  else {
+    const lose = todo.filter(j => j.dirty);
+    if (lose.length && !await ask('تعديلات غير محفوظة', 'إعادة التحويل ستمسح تعديلاتك غير المحفوظة على:', lose.map(j => j.name), [['رجوع', false], ['إعادة التحويل', true]].reverse())) return;
   }
   if (S.terms !== $('#terms').value) await set({ terms: $('#terms').value }); else await saveT;
   if (!B.modelReady) return welcome();
@@ -231,6 +245,32 @@ async function save() {
 async function copy() { const t = [...ed.children].map(p => (p.dataset.t ? `[${p.dataset.t}] ` : '') + p.innerText.trim()).filter(Boolean).join('\n\n'); await navigator.clipboard.writeText(t); flash('نُسخ النص'); }
 const welcome = () => { drawModels(); $('#welcome').showModal(); };
 
+/* ---------- التحديث ---------- */
+let upd = null, updT, updOff = false;
+listen('update', ({ payload: p }) => { if (!updOff) { $('#update').hidden = false; $('#updNow').hidden = true; $('#updText').textContent = `إصدار جديد ${p.version} · يُحمَّل ${p.pct}%`; } $('#updState').textContent = `يُحمَّل الإصدار ${p.version}: ${p.pct}%`; });
+const idle = () => !run && !jobs.length && !$('dialog[open]') && !Object.values(dl).some(x => x.on);
+async function checkUpdate(manual) {
+  if (upd && !manual) return; updOff = false; $('#updCheck').disabled = true; if (manual) $('#updState').textContent = 'جارٍ البحث…';
+  try { upd = await invoke('check_update'); $('#updState').textContent = upd ? `الإصدار ${upd.version} جاهز للتثبيت` : 'لديك أحدث إصدار'; if (upd) offer(); }
+  catch (e) { if (manual) $('#updState').textContent = String(e); if (!upd) $('#update').hidden = true; }
+  $('#updCheck').disabled = false;
+}
+/** ينفَّذ تلقائيًا فقط إذا كان التطبيق خاليًا من أي عمل، وبعد مهلة يمكن إيقافها. */
+function offer() {
+  let left = S.updates === 'auto' && idle() ? 10 : 0; clearInterval(updT);
+  const show = () => { $('#update').hidden = updOff; $('#updNow').hidden = false; $('#updText').textContent = left ? `الإصدار ${upd.version} جاهز. يُعاد تشغيل التطبيق لتثبيته خلال ${left} ثوانٍ` : `الإصدار ${upd.version} جاهز للتثبيت. يستغرق أقل من دقيقة.`; };
+  show(); if (!left) return;
+  updT = setInterval(() => { if (!idle()) { left = 0; clearInterval(updT); return show(); } if (--left) return show(); clearInterval(updT); applyUpdate(); }, 1000);
+}
+async function applyUpdate() {
+  clearInterval(updT); stash();
+  if (run) return ask('التحويل ما زال جاريًا', 'انتظر انتهاء التحويل ثم اضغط «تحديث الآن».', [], [['حسنًا', 1]]);
+  const lose = jobs.filter(j => j.dirty);
+  if (lose.length && !await ask('تعديلات غير محفوظة', 'سيُغلق التطبيق للتحديث. هل تتابع دون حفظ تعديلاتك؟', lose.map(j => j.name), [['تحديث دون حفظ', true], ['رجوع', false]])) return offer();
+  $('#updNow').hidden = $('#updLater').hidden = true; $('#updText').textContent = 'يُثبَّت التحديث، وسيُفتح التطبيق من جديد…';
+  try { await invoke('install_update'); } catch (e) { $('#updLater').hidden = false; $('#updNow').hidden = false; fail(e); offer(); }
+}
+
 /* ---------- البدء ---------- */
 (async () => {
   B = await invoke('boot'); S = B.settings;
@@ -253,7 +293,8 @@ const welcome = () => { drawModels(); $('#welcome').showModal(); };
   $('#folderReset').onclick = () => set({ folder: '' });
   $('#customModel').onclick = $('#wCustom').onclick = pickModel;
   $('#dataBtn').onclick = () => invoke('reveal', { path: B.dataDir }).catch(fail);
-  $('#resetBtn').onclick = async () => { if (await ask('إعادة الإعدادات الأصلية', 'ستعود كل الإعدادات إلى حالتها الأولى. النماذج ونتائجك السابقة تبقى كما هي.', [], [['إعادة الإعدادات', true], ['رجوع', false]])) set({ theme: 'auto', font: 18, lang: 'mixed', terms: '', formats: ['docx'], stamps: false, folder: '', conflict: 'ask', accel: 'auto', quality: 'best', threads: 0, open_folder: false, awake: true }); };
+  $('#resetBtn').onclick = async () => { if (await ask('إعادة الإعدادات الأصلية', 'ستعود كل الإعدادات إلى حالتها الأولى. النماذج ونتائجك السابقة تبقى كما هي.', [], [['إعادة الإعدادات', true], ['رجوع', false]])) set({ theme: 'auto', font: 18, lang: 'mixed', terms: '', formats: ['docx'], stamps: false, folder: '', conflict: 'ask', accel: 'auto', quality: 'auto', updates: 'auto', threads: 0, open_folder: false, awake: true }); };
+  $('#updNow').onclick = applyUpdate; $('#updLater').onclick = () => { updOff = true; clearInterval(updT); $('#update').hidden = true; }; $('#updCheck').onclick = () => checkUpdate(true);
   $('#pickBtn').onclick = $('#addBtn').onclick = browse;
   $('#clearBtn').onclick = async () => { for (const j of jobs.filter(x => x.state === 'done')) await drop(j); };
   $('#go').onclick = () => run ? cancel() : start();
@@ -273,4 +314,5 @@ const welcome = () => { drawModels(); $('#welcome').showModal(); };
   await w.show();
   if (B.args.length) await add(B.args);
   if (!B.modelReady) welcome(); else (jobs.length ? $('#go') : $('#pickBtn')).focus();
+  const auto = () => S.updates !== 'off' && checkUpdate(); setTimeout(auto, 3000); setInterval(auto, 6 * 3600e3);
 })().catch(e => { document.body.textContent = 'تعذّر تشغيل الواجهة: ' + e; tw.getCurrentWindow().show(); });

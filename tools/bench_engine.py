@@ -1,7 +1,7 @@
 """يشغّل محرك Rust على ملفات ويقيس الدقة والسرعة.
 python tools/bench_engine.py <engine.exe> <model.bin> <out.json> [--gpu] [--fast] ملف[=مرجع.txt] ...
 """
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8")
 a = [x for x in sys.argv[1:] if not x.startswith("--")]
@@ -15,7 +15,7 @@ def until(*k):
         if e["ev"] in k: return ev
     sys.exit(f"انتهى المحرك: {p.wait()}")
 t = time.time()
-send(dict(cmd="load", model=str(Path(model).resolve()), vad=str(Path(__file__).resolve().parents[1] / "engine/assets/silero-vad.ggml"), gpu="--gpu" in sys.argv, fast="--fast" in sys.argv))
+send(dict(cmd="load", model=str(Path(model).resolve()), vad=str(Path(__file__).resolve().parents[1] / "engine/assets/silero-vad.ggml"), gpu="--gpu" in sys.argv, fast="--fast" in sys.argv, threads=int(os.environ.get("MF_THREADS", 0))))
 print("load", until("ready", "fatal")[-1], round(time.time() - t, 1), flush=True); res = {}
 for i, f in enumerate(files):
     f, _, ref = f.partition("=")

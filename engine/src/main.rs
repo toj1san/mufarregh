@@ -29,7 +29,15 @@ fn device() -> Option<String> { whisper_rs::vulkan::list_devices().first().map(|
 #[cfg(not(feature = "gpu"))]
 fn device() -> Option<String> { None }
 
+/// يمنع ويندوز 11 من تهدئة العملية (EcoQoS) لأنها بلا نافذة، وإلا بطؤ التفريغ كثيرًا على اللابتوبات.
+fn full_speed() {
+    use windows::Win32::System::Threading::*;
+    let s = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: 0 };
+    let _ = unsafe { SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s as *const _ as *const _, std::mem::size_of_val(&s) as u32) };
+}
+
 fn main() {
+    full_speed();
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<Cmd>();
     let c = cancel.clone();
@@ -51,8 +59,7 @@ fn main() {
     for m in rx {
         match m {
             Cmd::Load { model, vad, gpu, threads, fast } => {
-                let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-                let threads = if threads > 0 { threads } else { (cores / 2).clamp(1, 12) as i32 };
+                let threads = if threads > 0 { threads } else { num_cpus::get_physical().clamp(1, 12) as i32 };
                 let gpu = gpu && cfg!(feature = "gpu");
                 asr = None;
                 let device = if gpu { device() } else { None };

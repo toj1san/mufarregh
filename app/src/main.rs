@@ -3,6 +3,7 @@ mod engine;
 mod export;
 mod models;
 mod text;
+mod update;
 
 use engine::{Config, Engine};
 use serde::{Deserialize, Serialize};
@@ -18,17 +19,17 @@ const EXTS: [&str; 20] = ["mp3", "wav", "m4a", "ogg", "opus", "flac", "aac", "mp
 struct Settings {
     theme: String, font: u32, lang: String, terms: String, formats: Vec<String>, stamps: bool, folder: String,
     conflict: String, model: String, model_path: String, accel: String, quality: String, threads: i32,
-    open_folder: bool, awake: bool, welcomed: bool,
+    open_folder: bool, awake: bool, updates: String,
 }
 impl Default for Settings {
     fn default() -> Self {
         Settings { theme: "auto".into(), font: 18, lang: "mixed".into(), terms: String::new(), formats: vec!["docx".into()], stamps: false, folder: String::new(),
-            conflict: "ask".into(), model: String::new(), model_path: String::new(), accel: "auto".into(), quality: "best".into(), threads: 0,
-            open_folder: false, awake: true, welcomed: false }
+            conflict: "ask".into(), model: String::new(), model_path: String::new(), accel: "auto".into(), quality: "auto".into(), threads: 0,
+            open_folder: false, awake: true, updates: "auto".into() }
     }
 }
 
-struct App { dir: PathBuf, set: Mutex<Settings>, eng: Engine, stop_dl: AtomicBool, dl: Mutex<bool>, args: Mutex<Vec<String>> }
+struct App { dir: PathBuf, set: Mutex<Settings>, eng: Engine, stop_dl: AtomicBool, dl: Mutex<bool>, upd: update::Slot, args: Mutex<Vec<String>> }
 
 impl App {
     fn models(&self) -> PathBuf { self.dir.join("models") }
@@ -75,7 +76,7 @@ fn expand(paths: Vec<String>) -> Value {
 fn transcribe(a: State<App>, id: u64, path: String) -> Result<(), String> {
     let model = a.model().ok_or("النموذج غير موجود. حمّله من الإعدادات.")?;
     let s = a.set.lock().unwrap().clone();
-    let cfg = Config { model, gpu: s.accel != "cpu", fast: s.quality == "fast", threads: s.threads };
+    let cfg = Config { model, gpu: s.accel != "cpu", fast: match s.quality.as_str() { "fast" => Some(true), "best" => Some(false), _ => None }, threads: s.threads };
     a.eng.submit(cfg, json!({ "cmd": "job", "id": id, "path": path, "lang": s.lang, "terms": s.terms }))
 }
 #[tauri::command]
@@ -186,18 +187,22 @@ fn main() {
             if let Some(w) = app.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             fs::create_dir_all(&dir)?;
             let log = dir.join("engine.log");
             if fs::metadata(&log).is_ok_and(|m| m.len() > 1_000_000) { let _ = fs::remove_file(&log); }
-            let set = fs::read_to_string(dir.join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            let mut old: Value = fs::read_to_string(dir.join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            // الإصدار 2.0 كان يحفظ "best" افتراضيًا، والآن يختار التطبيق حسب الجهاز
+            if old.is_object() && old.get("updates").is_none() && old["quality"] == "best" { old["quality"] = json!("auto") }
+            let set = serde_json::from_value(old).unwrap_or_default();
             let res = app.path().resource_dir()?.join("resources");
             let res = PathBuf::from(res.to_string_lossy().trim_start_matches(r"\\?\"));
-            app.manage(App { eng: Engine::new(app.handle().clone(), res, log), dir, set: Mutex::new(set), stop_dl: Default::default(), dl: Default::default(), args: Mutex::new(files_from(std::env::args())) });
+            app.manage(App { eng: Engine::new(app.handle().clone(), res, log), dir, set: Mutex::new(set), stop_dl: Default::default(), dl: Default::default(), upd: Default::default(), args: Mutex::new(files_from(std::env::args())) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![boot, save_settings, expand, transcribe, cancel, layout, existing, save, reveal, check_model_file, list_models, stop_download, delete_model, download_model, awake, quit])
+        .invoke_handler(tauri::generate_handler![boot, save_settings, expand, transcribe, cancel, layout, existing, save, reveal, check_model_file, list_models, stop_download, delete_model, download_model, awake, quit, update::check_update, update::install_update])
         .run(tauri::generate_context!())
         .expect("تعذّر تشغيل التطبيق");
 }

@@ -5,12 +5,12 @@ use std::{fs::File, io::{BufRead, BufReader, Write}, os::windows::process::Comma
 use tauri::{AppHandle, Emitter};
 
 #[derive(Clone, PartialEq)]
-pub struct Config { pub model: PathBuf, pub gpu: bool, pub fast: bool, pub threads: i32 }
+pub struct Config { pub model: PathBuf, pub gpu: bool, pub fast: Option<bool>, pub threads: i32 }
 
 struct Proc { child: Child, stdin: ChildStdin, cfg: Config, kind: usize }
 
 #[derive(Default)]
-struct State { proc: Option<Proc>, gen: u64, job: Option<Value>, cancelled: bool, skip_gpu: bool, note: Option<String> }
+struct State { proc: Option<Proc>, gen: u64, job: Option<Value>, cancelled: bool, jobs: u64, skip_gpu: bool, note: Option<String> }
 
 #[derive(Clone)]
 pub struct Engine { st: Arc<Mutex<State>>, dir: PathBuf, log: PathBuf, app: AppHandle }
@@ -33,6 +33,7 @@ impl Engine {
     pub fn submit(&self, cfg: Config, job: Value) -> Result<(), String> {
         let mut s = self.st.lock().unwrap();
         s.cancelled = false;
+        s.jobs += 1;
         s.job = Some(job.clone());
         if s.proc.as_ref().is_some_and(|p| p.cfg != cfg) { kill(&mut s); s.skip_gpu = false; s.note = None }
         if s.proc.is_none() { self.spawn(&mut s, cfg)? }
@@ -50,7 +51,7 @@ impl Engine {
             .spawn().map_err(|_| MISSING.to_string())?;
         let mut stdin = child.stdin.take().ok_or(MISSING)?;
         let out = child.stdout.take().ok_or(MISSING)?;
-        let load = json!({"cmd":"load","model":cfg.model,"vad":self.dir.join("silero-vad.ggml"),"gpu":kind == 0,"threads":cfg.threads,"fast":cfg.fast});
+        let load = json!({"cmd":"load","model":cfg.model,"vad":self.dir.join("silero-vad.ggml"),"gpu":kind == 0,"threads":cfg.threads,"fast":cfg.fast.unwrap_or(kind != 0)});
         let _ = writeln!(stdin, "{load}");
         s.gen += 1;
         let gen = s.gen;
@@ -71,7 +72,7 @@ impl Engine {
                 "ready" => { v["note"] = json!(s.note.clone()) }
                 "fatal" | "failed" if gpu => return self.fallback(&mut s),
                 "fatal" => { kill(&mut s); s.job = None }
-                "done" | "error" | "cancelled" => s.job = None,
+                "done" | "error" | "cancelled" => { s.job = None; self.rest(s.gen, s.jobs) }
                 "failed" => { s.job = None; v["ev"] = json!("error") }
                 _ => {}
             }
@@ -121,6 +122,16 @@ impl Engine {
             if s.gen == gen && s.cancelled {
                 if let Some(j) = s.job.take() { kill(&mut s); drop(s); me.send(json!({"ev":"cancelled","id":j["id"]})) }
             }
+        });
+    }
+
+    /// يحرر ذاكرة النموذج (1 إلى 2 جيجابايت) إذا بقي التطبيق دون عمل خمس دقائق.
+    fn rest(&self, gen: u64, jobs: u64) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(300));
+            let mut s = me.st.lock().unwrap();
+            if s.gen == gen && s.jobs == jobs && s.job.is_none() { kill(&mut s) }
         });
     }
 

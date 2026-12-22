@@ -40,6 +40,10 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
 header { display: flex; align-items: center; gap: 14px }
 .notice { background: var(--warn-bg); color: var(--warn-ink); padding: 9px 14px; border-radius: 7px }
+.update { background: var(--tint); border-radius: 7px; padding: 6px 14px; display: flex; align-items: center; gap: 8px }
+.update p { flex: 1 }
+.update button:not(.quiet) { background: var(--brand); border-color: var(--brand); color: var(--on-brand); font-weight: 600 }
+.update button:not(.quiet):hover { background: var(--brand-hi) }
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(290px, 360px) 1fr; gap: 20px }
 .side, .doc { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 12px }
 

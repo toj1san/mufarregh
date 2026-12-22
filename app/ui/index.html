@@ -21,6 +21,10 @@
   <button id="settingsBtn" class="quiet"><svg><use href="#i-gear"/></svg>الإعدادات</button>
 </header>
 
+<div id="update" class="update" role="status" hidden>
+  <p id="updText"></p>
+  <button id="updNow">تحديث الآن</button><button id="updLater" class="quiet">لاحقًا</button>
+</div>
 <p id="notice" class="notice" role="alert" hidden></p>
 
 <main>
@@ -83,7 +87,7 @@
         <div id="models"></div>
         <button id="customModel" class="quiet">اختيار ملف نموذج موجود لديّ</button>
         <fieldset><legend>جودة التفريغ</legend>
-          <div class="seg" data-set="quality"><label><input type="radio" name="quality" value="best">الأدق</label><label><input type="radio" name="quality" value="fast">الأسرع</label></div>
+          <div class="seg" data-set="quality"><label><input type="radio" name="quality" value="auto">تلقائي حسب الجهاز</label><label><input type="radio" name="quality" value="best">الأدق</label><label><input type="radio" name="quality" value="fast">الأسرع</label></div>
         </fieldset>
         <fieldset id="accelField"><legend>المعالجة</legend>
           <div class="seg" data-set="accel"><label><input type="radio" name="accel" value="auto">كرت الشاشة إن توفر</label><label><input type="radio" name="accel" value="cpu">المعالج فقط</label></div>
@@ -108,7 +112,11 @@
       </div>
       <div role="tabpanel" data-pane="about">
         <p><strong>مفرّغ</strong> <bdi id="ver"></bdi></p>
-        <p>يحوّل الصوت والفيديو إلى نص على جهازك. لا يُرفع أي مقطع إلى الإنترنت، ولا يتصل التطبيق بالشبكة إلا إذا طلبت تحميل نموذج.</p>
+        <p>يحوّل الصوت والفيديو إلى نص على جهازك. لا يُرفع أي مقطع إلى الإنترنت، ويتصل التطبيق بالشبكة لأمرين فقط: تحميل نموذج تطلبه، والبحث عن تحديث للتطبيق.</p>
+        <fieldset><legend>التحديثات</legend>
+          <div class="seg" data-set="updates"><label><input type="radio" name="updates" value="auto">تلقائية</label><label><input type="radio" name="updates" value="ask">اسألني قبل التثبيت</label><label><input type="radio" name="updates" value="off">متوقفة</label></div>
+          <p><button id="updCheck">البحث عن تحديث</button> <span id="updState" class="muted" role="status"></span></p>
+        </fieldset>
         <p>التفريغ الآلي يخطئ أحيانًا، خصوصًا في الأسماء والكلام المتداخل والصوت المشوش. راجع النص قبل اعتماده.</p>
         <p class="muted">لإزالة التطبيق: إعدادات ويندوز ← التطبيقات ← <bdi>Mufarregh</bdi> ← إلغاء التثبيت.</p>
         <button id="dataBtn">فتح مجلد بيانات التطبيق</button> <button id="resetBtn" class="quiet">إعادة الإعدادات الأصلية</button>

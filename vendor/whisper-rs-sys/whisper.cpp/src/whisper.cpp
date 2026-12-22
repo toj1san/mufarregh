@@ -920,6 +920,9 @@ struct whisper_state {
     // [EXPERIMENTAL] speed-up techniques
     int32_t exp_n_audio_ctx = 0; // 0 - use default
 
+    // mel input of the last successful encode: language detection followed by decoding would otherwise encode twice
+    std::vector<float> enc_last_mel;
+
     whisper_vad_context * vad_context = nullptr;
 
     struct vad_segment_info {
@@ -2364,6 +2367,22 @@ static bool whisper_encode_internal(
                    void * abort_callback_data) {
     const int64_t t_start_us = ggml_time_us();
 
+    {
+        const auto & mel_inp = wstate.mel;
+        const int n_ctx = wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : wctx.model.hparams.n_audio_ctx;
+        std::vector<float> cur((size_t) 2*n_ctx*mel_inp.n_mel, 0.0f);
+        const int i0 = std::min(mel_offset,           mel_inp.n_len);
+        const int i1 = std::min(mel_offset + 2*n_ctx, mel_inp.n_len);
+        for (int j = 0; j < mel_inp.n_mel; ++j) {
+            std::copy(mel_inp.data.begin() + (size_t) j*mel_inp.n_len + i0, mel_inp.data.begin() + (size_t) j*mel_inp.n_len + i1, cur.begin() + (size_t) j*2*n_ctx);
+        }
+        if (cur == wstate.enc_last_mel) {
+            return !(abort_callback && abort_callback(abort_callback_data));
+        }
+        wstate.enc_last_mel.clear(); // set again only after success
+        wstate.inp_mel = std::move(cur);
+    }
+
     // conv
     {
         auto & sched = wstate.sched_conv.sched;
@@ -2379,25 +2398,7 @@ static bool whisper_encode_internal(
 
         // set the input
         {
-            const auto & mel_inp = wstate.mel;
-            const int n_ctx      = wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : wctx.model.hparams.n_audio_ctx;
-
-            assert(mel->type == GGML_TYPE_F32);
-            assert(mel_inp.n_mel == wctx.model.hparams.n_mels);
-
-            wstate.inp_mel.resize(ggml_nelements(mel));
-
-            float * dst = wstate.inp_mel.data();
-            memset(dst, 0, ggml_nbytes(mel));
-
-            const int i0 = std::min(mel_offset,           mel_inp.n_len);
-            const int i1 = std::min(mel_offset + 2*n_ctx, mel_inp.n_len);
-
-            for (int j = 0; j < mel_inp.n_mel; ++j) {
-                for (int i = i0; i < i1; ++i) {
-                    dst[j*2*n_ctx + (i - i0)] = mel_inp.data[j*mel_inp.n_len + i];
-                }
-            }
+            GGML_ASSERT(mel->type == GGML_TYPE_F32 && ggml_nelements(mel) == (int64_t) wstate.inp_mel.size());
 
             ggml_backend_tensor_set(mel, wstate.inp_mel.data(), 0, ggml_nelements(mel)*sizeof(float));
         }
@@ -2451,6 +2452,7 @@ static bool whisper_encode_internal(
 
     wstate.t_encode_us += ggml_time_us() - t_start_us;
     wstate.n_encode++;
+    wstate.enc_last_mel = wstate.inp_mel;
 
     return !(abort_callback && abort_callback(abort_callback_data));
 }

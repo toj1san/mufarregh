@@ -11,4 +11,6 @@ export GGML_AVX=$v GGML_AVX2=$v GGML_FMA=$v GGML_F16C=$v GGML_BMI2=$v
 if [ "$1" = gpu ]; then # يحتاج Vulkan SDK؛ إن لم يُضبط VULKAN_SDK تُستخدم نسخة محلية في .tools/vk
   F="--features gpu"; export VULKAN_SDK="${VULKAN_SDK:-$(cygpath -m "$PWD/.tools/vk/Library")}"; export PATH="$(cygpath "$VULKAN_SDK")/bin:$PATH"
 fi
+# whisper-rs-sys ينسخ المصدر مرة واحدة، فيُحذف ناتجه إذا تغيّر vendor بعد آخر بناء
+X="target/$1/release/mufarregh-engine.exe"; [ -f "$X" ] && [ -n "$(find vendor -newer "$X" -type f -print -quit)" ] && rm -rf target/"$1"/release/build/whisper-rs-sys-* || true
 cargo build --release -p mufarregh-engine --target-dir "target/$1" $F
