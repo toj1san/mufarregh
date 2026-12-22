@@ -13,7 +13,8 @@ const el = (t, p = {}, ...c) => { const e = Object.assign(document.createElement
 const clock = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), p = n => String(n).padStart(2, '0'); return (h ? h + ':' + p(m) : p(m)) + ':' + p(s % 60); };
 const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' جيجابايت' : Math.round(n / 1e6) + ' ميجابايت';
 /** الامتداد وما يلاصقه يبقى من اليسار لليمين داخل الأسماء العربية */
-const nice = n => n.replace(/[A-Za-z0-9._()\-]+$/, '\u2066$&\u2069');
+const nice = n => n.replace(/[A-Za-z0-9][A-Za-z0-9._()\-]*\.[A-Za-z0-9]+$/, '\u2066$&\u2069');
+const mins = n => n === 2 ? 'دقيقتين' : n <= 10 ? n + ' دقائق' : n + ' دقيقة';
 let flashT; const flash = t => { $('#flash').textContent = t; clearTimeout(flashT); flashT = setTimeout(() => $('#flash').textContent = '', 6000); };
 function notice(t) { $('#notice').textContent = t || ''; $('#notice').hidden = !t; }
 const fail = e => ask('تعذّر إكمال العملية', String(e), [], [['حسنًا', 1]]);
@@ -199,7 +200,7 @@ listen('engine', async ({ payload: m }) => {
     if (m.text) { j.segs.push({ start: m.start, end: m.end, text: m.text }); live(j); }
     const f = Math.min(1, m.done / j.duration); if (f * 100 < (j.pct ?? 0)) return; j.pct = f * 100;
     const el = (performance.now() - j.t0) / 1000, left = f > .02 && el > 8 ? el / f - el : 0;
-    status(j, 'running', `${Math.floor(j.pct)}% · ${clock(m.done)} من ${clock(j.duration)}` + (left > 5 ? ` · يتبقى نحو ${left < 90 ? Math.ceil(left / 10) * 10 + ' ثانية' : Math.ceil(left / 60) + ' دقيقة'}` : ''));
+    status(j, 'running', `${Math.floor(j.pct)}% · ${clock(m.done)} من ${clock(j.duration)}` + (left > 5 ? ` · يتبقى نحو ${left < 90 ? Math.ceil(left / 10) * 10 + ' ثانية' : mins(Math.ceil(left / 60))}` : ''));
   }
   else if (m.ev === 'error') { status(j, 'error', m.msg); if (cancelling) queue = []; next(); }
   else if (m.ev === 'cancelled') { status(j, 'cancelled', j.segs.length ? 'أُلغي. ما ظهر من النص لم يُحفظ.' : 'أُلغي'); const c = j; await next(); if (cur === c) await render(c); sync(); }

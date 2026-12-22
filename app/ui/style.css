@@ -73,7 +73,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(290p
 .editor { flex: 1; min-height: 0; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 22px 28px; font-size: var(--font, 18px); line-height: 1.95; user-select: text; outline-offset: -1px }
 .editor:empty::before { content: attr(data-empty); color: var(--muted); font-size: 16px }
 .editor p { max-width: 74ch; margin-bottom: .85em; overflow-wrap: anywhere; text-align: start }
-.editor p[data-t]::before { content: attr(data-t); color: var(--muted); font-size: .72em; margin-inline-end: .8em; font-variant-numeric: tabular-nums; unicode-bidi: isolate; direction: ltr }
+.editor p[data-t]::before { content: attr(data-t); color: var(--muted); font-size: .72em; margin-right: .8em; font-variant-numeric: tabular-nums; unicode-bidi: isolate; direction: ltr }
+.editor p[dir=rtl][data-t]::before { margin: 0 0 0 .8em }
 .editor[contenteditable=true]:focus-visible { outline: 2px solid var(--focus) }
 .docbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
 

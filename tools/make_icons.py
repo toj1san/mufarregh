@@ -16,3 +16,9 @@ icon(32).save(out/"32x32.png"); icon(128).save(out/"128x128.png"); icon(512).sav
 sz = [16, 24, 32, 48, 64, 256]; im = [png(icon(x)) for x in sz]; off = 6 + 16*len(sz); h = struct.pack("<HHH", 0, 1, len(sz)); b = b""
 for x, p in zip(sz, im): h += struct.pack("<BBBBHHII", x % 256, x % 256, 0, 0, 1, 32, len(p), off + len(b)); b += p
 (out/"icon.ico").write_bytes(h + b)
+# صور المثبّت: مرسومة بمقاس مضاعف ثم مصغّرة
+side = Image.new("RGB", (164*4, 314*4), "#0E5A55"); d = ImageDraw.Draw(side)
+for i, h in enumerate((10, 22, 38, 26, 46, 30, 16)): d.rounded_rectangle([(26+i*17-3)*4, (120-h)*4, (26+i*17+3)*4, (120+h)*4], 12, fill="#F2B15C")
+for i, w in enumerate((112, 112, 74)): d.rounded_rectangle([(138-w)*4, (196+i*18)*4, 138*4, (201+i*18)*4], 10, fill="#FFFFFF")
+side.resize((164, 314), Image.LANCZOS).save(out/"sidebar.bmp")
+head = Image.new("RGB", (150, 57), "#FFFFFF"); head.paste(icon(44), (6, 6), icon(44)); head.save(out/"header.bmp")

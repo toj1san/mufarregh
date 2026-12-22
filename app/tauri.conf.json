@@ -20,7 +20,7 @@
     "shortDescription": "تحويل الصوت والفيديو إلى نص على جهازك",
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },
-      "nsis": { "installMode": "currentUser", "languages": ["Arabic", "English"], "displayLanguageSelector": false, "installerIcon": "icons/icon.ico" }
+      "nsis": { "installMode": "currentUser", "languages": ["Arabic"], "displayLanguageSelector": false, "installerIcon": "icons/icon.ico", "uninstallerIcon": "icons/icon.ico", "sidebarImage": "icons/sidebar.bmp", "headerImage": "icons/header.bmp" }
     }
   }
 }
