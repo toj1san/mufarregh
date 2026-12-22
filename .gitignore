@@ -1,0 +1,18 @@
+# بيئات وأدوات محلية
+.venv/
+.python/
+.uv-cache/
+.tools/
+__pycache__/
+node_modules/
+# نواتج البناء
+build/
+dist/
+target/
+/release/
+# نماذج وملفات صوت كبيرة
+*.bin
+*.gguf
+*.part
+/models/
+/model/

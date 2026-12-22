@@ -1,0 +1,4 @@
+VSVersionInfo(ffi=FixedFileInfo(filevers=(1,0,0,0), prodvers=(1,0,0,0)),
+ kids=[StringFileInfo([StringTable('040904B0', [StringStruct('FileDescription','مفرّغ - تحويل الصوت إلى نص'),
+ StringStruct('ProductName','Mufarregh'), StringStruct('FileVersion','1.0.0'), StringStruct('ProductVersion','1.0.0'), StringStruct('OriginalFilename','Mufarregh.exe')])]),
+ VarFileInfo([VarStruct('Translation',[1033,1200])])])
