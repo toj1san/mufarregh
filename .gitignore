@@ -16,3 +16,5 @@ target/
 *.part
 /models/
 /model/
+/app/resources/*.exe
+/app/gen/

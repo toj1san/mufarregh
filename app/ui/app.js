@@ -1,0 +1,273 @@
+'use strict';
+const { core: { invoke }, event: { listen }, window: tw, dialog } = window.__TAURI__;
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const LANGS = [['mixed', 'مختلط / تلقائي'], ['ar', 'العربية'], ['en', 'الإنجليزية'], ['fr', 'الفرنسية'], ['es', 'الإسبانية'], ['de', 'الألمانية'], ['tr', 'التركية'], ['ur', 'الأردية'], ['hi', 'الهندية'], ['fa', 'الفارسية'], ['id', 'الإندونيسية'], ['bn', 'البنغالية'], ['tl', 'الفلبينية'], ['ru', 'الروسية'], ['zh', 'الصينية'], ['ja', 'اليابانية'], ['ko', 'الكورية'], ['it', 'الإيطالية'], ['pt', 'البرتغالية']];
+const MODEL_TEXT = {
+  large: ['النموذج الدقيق', 'أفضل دقة للكلام المختلط. مناسب لجهاز فيه كرت شاشة أو معالج قوي.'],
+  turbo: ['النموذج الخفيف', 'أسرع بكثير وأخف على اللابتوبات، ودقته أقل قليلًا.'],
+};
+let S, B, jobs = [], cur = null, run = null, queue = [], nextId = 1, dl = {}, cancelling = false;
+
+/* ---------- أدوات ---------- */
+const el = (t, p = {}, ...c) => { const e = Object.assign(document.createElement(t), p); e.append(...c); return e; };
+const clock = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), p = n => String(n).padStart(2, '0'); return (h ? h + ':' + p(m) : p(m)) + ':' + p(s % 60); };
+const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' جيجابايت' : Math.round(n / 1e6) + ' ميجابايت';
+let flashT; const flash = t => { $('#flash').textContent = t; clearTimeout(flashT); flashT = setTimeout(() => $('#flash').textContent = '', 6000); };
+function notice(t) { $('#notice').textContent = t || ''; $('#notice').hidden = !t; }
+const fail = e => ask('تعذّر إكمال العملية', String(e), [], [['حسنًا', 1]]);
+
+/** نافذة سؤال. آخر زر هو الرجوع وهو نتيجة Escape. */
+function ask(title, text, items, buttons) {
+  return new Promise(res => {
+    const d = $('#ask'), last = buttons.at(-1)[1]; let out = last;
+    $('#askTitle').textContent = title; $('#askText').textContent = text;
+    $('#askList').replaceChildren(...items.slice(0, 8).map(i => el('li', {}, el('bdi', { textContent: i }))), ...(items.length > 8 ? [el('li', { textContent: `و${items.length - 8} غيرها` })] : []));
+    $('#askBtns').replaceChildren(...buttons.map(([t, v], i) => el('button', { textContent: t, autofocus: i === 0, onclick: () => { out = v; d.close(); } })));
+    d.onclose = () => res(out); d.showModal();
+  });
+}
+
+/* ---------- الإعدادات ---------- */
+const dark = matchMedia('(prefers-color-scheme: dark)');
+function look() {
+  const t = S.theme === 'auto' ? (dark.matches ? 'dark' : 'light') : S.theme;
+  document.documentElement.dataset.theme = t;
+  document.documentElement.style.setProperty('--font', S.font + 'px');
+  $('#themeBtn use').setAttribute('href', t === 'dark' ? '#i-sun' : '#i-moon');
+  $('#themeBtn').title = t === 'dark' ? 'المظهر النهاري' : 'المظهر الليلي';
+}
+let saveT = Promise.resolve();
+function set(o) { Object.assign(S, o); look(); fill(); saveT = saveT.then(() => invoke('save_settings', { settings: S })).then(r => { B.modelReady = r.modelReady; sync(); }).catch(fail); return saveT; }
+function fill() {
+  $('#lang').value = S.lang; if (document.activeElement !== $('#terms')) $('#terms').value = S.terms;
+  for (const n of ['theme', 'quality', 'accel']) $$(`input[name=${n}]`).forEach(i => i.checked = i.value === S[n]);
+  $$('input[name=fmt]').forEach(i => i.checked = S.formats.includes(i.value));
+  for (const n of ['stamps', 'awake', 'open_folder']) $('#' + n).checked = S[n];
+  $('#font').value = S.font; $('#fontOut').textContent = S.font; $('#threads').value = S.threads; $('#conflict').value = S.conflict;
+  const names = { docx: 'Word', txt: 'txt', srt: 'srt' }, f = S.formats.map(x => names[x]).join(' و');
+  $('#dest').replaceChildren(`يُحفظ ${f} `, ...(S.folder ? ['في ', el('bdi', { textContent: S.folder })] : ['بجانب المقطع']));
+  $('#dest').title = S.folder;
+  $('#folderNow').replaceChildren(S.folder ? el('bdi', { textContent: S.folder }) : 'بجانب المقطع الأصلي، وبنفس اسمه');
+  $('#folderReset').hidden = !S.folder; $('#accelField').hidden = !B.gpuBuild;
+}
+function tab(n) { $$('[data-tab]').forEach(b => { b.setAttribute('aria-selected', b.dataset.tab === n); b.tabIndex = b.dataset.tab === n ? 0 : -1; }); $$('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== n); }
+function openSettings(t = 'look') { tab(t); drawModels(); if (!$('#settings').open) $('#settings').showModal(); }
+
+/* ---------- النماذج ---------- */
+function drawModels() {
+  const weak = B.ram < 12 || B.cores < 8 || !B.gpuBuild, rec = weak ? 'turbo' : 'large';
+  const rows = () => [...B.models].sort(a => a.id === rec ? -1 : 1).map(m => {
+    const [name, desc] = MODEL_TEXT[m.id], d = dl[m.id], on = S.model === m.id && m.ready, acts = el('div', { className: 'acts' });
+    if (d?.on) acts.append(el('button', { textContent: 'إيقاف', onclick: () => invoke('stop_download') }));
+    else if (!m.ready) acts.append(el('button', { textContent: m.partial ? 'إكمال التحميل' : 'تحميل', disabled: Object.values(dl).some(x => x.on), onclick: () => download(m.id) }));
+    else {
+      acts.append(on ? el('span', { className: 'use', textContent: 'مستخدم الآن' }) : el('button', { textContent: 'استخدام', disabled: !!run, onclick: () => set({ model: m.id }).then(drawModels) }));
+      acts.append(el('button', { className: 'quiet', textContent: 'حذف', disabled: !!run, onclick: () => removeModel(m) }));
+    }
+    const r = el('div', { className: 'model' }, el('div', {}, el('b', { textContent: name }), ` ${gb(m.size)}${m.id === rec ? ' · المناسب لجهازك' : ''}`), acts, el('p', { className: 'muted', textContent: d?.on ? (d.have >= m.size ? 'التحقق من سلامة الملف…' : `حُمّل ${gb(d.have)} من ${gb(m.size)}`) : desc }));
+    if (d?.on) { const i = el('i'); i.style.width = 100 * d.have / m.size + '%'; r.append(el('div', { className: 'bar' }, i)); }
+    if (d?.error) r.append(el('p', { className: 'err', textContent: d.error }));
+    return r;
+  });
+  const custom = () => S.model === 'custom' ? [el('div', { className: 'model' }, el('b', { textContent: 'ملف نموذج من جهازك' }), el('div', { className: 'acts' }, el('span', { className: 'use', textContent: B.modelReady ? 'مستخدم الآن' : 'الملف غير موجود' })), el('p', { className: 'muted' }, el('bdi', { textContent: S.model_path })))] : [];
+  $('#models').replaceChildren(...custom(), ...rows()); $('#wModels').replaceChildren(...rows());
+}
+async function download(id) { try { dl[id] = { on: true, have: 0 }; await invoke('download_model', { id }); } catch (e) { dl[id] = { error: String(e) }; } drawModels(); }
+async function removeModel(m) {
+  if (!await ask('حذف النموذج', `سيُحذف ${MODEL_TEXT[m.id][0]} (${gb(m.size)}) من جهازك. يمكنك تحميله مرة أخرى لاحقًا.`, [], [['حذف', true], ['رجوع', false]])) return;
+  try { await invoke('delete_model', { id: m.id }); } catch (e) { fail(e); }
+  B.models = await invoke('list_models'); await set({}); drawModels();
+}
+async function pickModel() {
+  const p = await dialog.open({ title: 'اختر ملف النموذج', filters: [{ name: 'نموذج whisper.cpp', extensions: ['bin', 'gguf'] }] });
+  if (!p) return;
+  if (!await invoke('check_model_file', { path: p })) return ask('ملف غير مناسب', 'هذا الملف ليس نموذجًا بصيغة whisper.cpp. يبدأ اسم الملف الصحيح عادة بـ ggml وينتهي بـ bin.', [], [['حسنًا', 1]]);
+  await set({ model: 'custom', model_path: p }); drawModels(); if ($('#welcome').open) $('#welcome').close(); flash('النموذج جاهز');
+}
+listen('download', async ({ payload: p }) => {
+  if (!p.end) { dl[p.id] = { on: true, have: p.have }; return drawModels(); }
+  dl[p.id] = p.error ? { error: p.error } : {}; B.models = await invoke('list_models');
+  if (p.ok) { if (!run) await set({ model: p.id }); if ($('#welcome').open) $('#welcome').close(); flash('النموذج جاهز'); }
+  drawModels();
+});
+
+/* ---------- الملفات ---------- */
+async function add(paths) {
+  if (!paths?.length) return;
+  const r = await invoke('expand', { paths }); let first;
+  for (const f of r.files) {
+    if (jobs.some(j => j.path === f.path)) continue;
+    const j = { id: nextId++, ...f, state: 'waiting', status: run ? 'في الانتظار، يُحوَّل بعد الحالي' : 'في الانتظار', segs: [], saved: [], text: null, dirty: false, duration: 0, pct: 0 };
+    jobs.push(j); first ??= j; if (run) queue.push(j);
+  }
+  draw(); if (first && !run) await select(first);
+  if (r.bad.length) ask('ملفات غير مدعومة', 'لم تُضف هذه الملفات لأنها ليست صوتًا أو فيديو مدعومًا:', r.bad, [['حسنًا', 1]]);
+}
+async function browse() { add(await dialog.open({ title: 'اختر المقاطع', multiple: true, filters: [{ name: 'صوت وفيديو', extensions: B.exts }] })); }
+async function drop(j) {
+  if (j === run) return;
+  stash(); if (j.dirty && !await ask('تعديلات غير محفوظة', 'عدّلت هذا النص ولم تحفظه. هل تزيله من القائمة؟', [j.name], [['إزالة دون حفظ', true], ['رجوع', false]])) return;
+  const i = jobs.indexOf(j); if (i < 0) return;
+  jobs.splice(i, 1); queue = queue.filter(q => q !== j);
+  if (cur === j) { cur = null; await select(jobs[Math.min(i, jobs.length - 1)] ?? null); } draw();
+}
+function row(j) {
+  j.li ??= (() => {
+    const li = el('li', { role: 'option', onclick: () => select(j), onkeydown: e => { if (e.key === 'Delete') drop(j); if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(j); } const s = { ArrowDown: 'nextSibling', ArrowUp: 'previousSibling' }[e.key]; if (s && li[s]) { e.preventDefault(); li[s].focus(); li[s].click(); } } });
+    li.append(el('div', { className: 'name', title: j.path }, el('bdi', { textContent: j.name })), el('div', { className: 'st' }), el('button', { className: 'icon rm', ariaLabel: `إزالة ${j.name}`, title: 'إزالة من القائمة', onclick: e => { e.stopPropagation(); drop(j); } }), el('div', { className: 'bar' }, el('i')));
+    li.querySelector('.rm').innerHTML = '<svg><use href="#i-x"/></svg>'; return li;
+  })();
+  const { li } = j; li.dataset.s = j.state; li.tabIndex = cur === j || (!cur && jobs[0] === j) ? 0 : -1; li.setAttribute('aria-selected', cur === j);
+  li.querySelector('.st').textContent = j.status; li.querySelector('.rm').hidden = j === run;
+  const b = li.querySelector('.bar'); b.hidden = j.state !== 'running'; b.classList.toggle('wait', j.pct == null); b.firstChild.style.width = j.pct == null ? '' : j.pct + '%';
+  return li;
+}
+function draw() { const l = $('#list'), want = jobs.map(row); if (want.length !== l.children.length || want.some((x, i) => l.children[i] !== x)) l.replaceChildren(...want); $('#files').classList.toggle('empty', !jobs.length); sync(); }
+const status = (j, s, t) => { j.state = s; j.status = t; row(j); };
+
+/* ---------- المحرر ---------- */
+const ed = $('#editor');
+const readEd = () => [...ed.childNodes].map(n => (n.innerText ?? n.textContent).replace(/\u00a0/g, ' ')).join('\n');
+function stash() { if (cur && cur !== run && ed.dataset.touched) { cur.text = readEd(); cur.dirty = true; } delete ed.dataset.touched; }
+async function render(j, live) {
+  const ps = j ? await invoke('layout', { segs: j.segs, text: j.text }) : [];
+  if (j !== cur) return;
+  const low = ed.scrollHeight - ed.scrollTop - ed.clientHeight < 60;
+  const same = (n, p) => n && n._t === p.text && n._s === p.start;
+  let i = 0; if (live) while (same(ed.childNodes[i], ps[i] ?? {})) i++;
+  while (ed.childNodes.length > i) ed.lastChild.remove();
+  for (const p of ps.slice(i)) { const n = el('p', { dir: p.rtl ? 'rtl' : 'ltr', textContent: p.text }); n._t = p.text; n._s = p.start; if (S.stamps) n.dataset.t = clock(p.start); ed.append(n); }
+  if (!live) ed.scrollTop = 0; else if (low) ed.scrollTop = ed.scrollHeight;
+}
+async function select(j) { stash(); cur = j; jobs.forEach(row); await render(j); sync(); }
+ed.addEventListener('input', () => { ed.dataset.touched = 1; $('#saveBtn').textContent = 'حفظ التعديلات'; if (!ed.firstElementChild) { const t = ed.textContent, p = el('p', { dir: 'rtl' }); p.textContent = t; if (!t) p.append(el('br')); ed.replaceChildren(p); getSelection().collapse(p, t ? 1 : 0); } });
+ed.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
+ed.addEventListener('drop', e => e.preventDefault());
+
+function sync() {
+  const j = cur, busy = !!run, can = j && j.segs.length && j !== run;
+  $('#go').textContent = busy ? 'إلغاء' : 'تحويل'; $('#go').disabled = busy ? cancelling : !jobs.length; $('#go').classList.toggle('stop', busy);
+  for (const s of ['#lang', '#terms']) $(s).disabled = busy;
+  ed.contentEditable = !!can; $('#copyBtn').disabled = !(j && j.segs.length); $('#saveBtn').disabled = !can; $('#openBtn').disabled = !j;
+  $('#saveBtn').textContent = j?.dirty || ed.dataset.touched ? 'حفظ التعديلات' : 'حفظ';
+  $('#docTitle bdi').textContent = j ? j.name : 'النص';
+  const m = []; if (j?.duration) m.push(`المدة ${clock(j.duration)}`); if (j?.saved.length) m.push('حُفظ باسم ' + j.saved.map(p => '\u2068' + p.split('\\').pop() + '\u2069').join(' و')); if (j?.warn) m.push(j.warn);
+  $('#docMeta').textContent = m.join(' · '); $('#clearBtn').disabled = !jobs.some(x => x.state === 'done');
+}
+
+/* ---------- التحويل ---------- */
+async function start() {
+  stash();
+  let todo = jobs.filter(j => j.state !== 'done');
+  if (!todo.length) {
+    if (!cur || !await ask('إعادة التحويل', 'كل الملفات محوّلة. هل تعيد تحويل هذا الملف بالإعدادات الحالية؟' + (cur.dirty ? ' ستفقد تعديلاتك غير المحفوظة عليه.' : ''), [cur.name], [['إعادة التحويل', true], ['رجوع', false]])) return;
+    todo = [cur];
+  }
+  if (S.terms !== $('#terms').value) await set({ terms: $('#terms').value }); else await saveT;
+  if (!B.modelReady) return welcome();
+  const clash = await invoke('existing', { paths: todo.map(j => j.path) }); let over = [];
+  if (clash.length && S.conflict === 'ask') {
+    const a = await ask('توجد نتائج سابقة', 'هذه الملفات موجودة في مكان الحفظ. ماذا أفعل بها؟', clash.map(p => p.split('\\').pop()), [['حفظ بأسماء جديدة', 'new'], ['استبدالها', 'over'], ['رجوع', null]]);
+    if (!a) return; if (a === 'over') over = clash;
+  }
+  todo.forEach(j => { j.over = over; status(j, 'waiting', 'في الانتظار'); });
+  queue = todo; batch = []; if (S.awake) invoke('awake', { on: true }); next();
+}
+let batch = [];
+async function next() {
+  cancelling = false; run = null;
+  const j = queue.shift();
+  if (!j) { invoke('awake', { on: false }); draw(); if (S.open_folder && batch.length) invoke('reveal', { path: batch[0] }).catch(() => {}); return; }
+  run = j; Object.assign(j, { segs: [], text: null, dirty: false, saved: [], warn: '', duration: 0, pct: null }); delete ed.dataset.touched;
+  status(j, 'running', 'جارٍ التجهيز…'); cur = j; jobs.forEach(row); ed.replaceChildren(); sync(); j.li.scrollIntoView({ block: 'nearest' });
+  try { await invoke('transcribe', { id: j.id, path: j.path }); } catch (e) { status(j, 'error', String(e)); next(); }
+}
+let liveT; const live = j => { liveT ??= setTimeout(() => { liveT = null; if (cur === j && run === j) render(j, true); sync(); }, 350); };
+listen('engine', async ({ payload: m }) => {
+  const j = run;
+  if (m.ev === 'loading') { if (j) status(j, 'running', 'جارٍ تشغيل النموذج…'); return; }
+  if (m.ev === 'ready') { $('#engineState').textContent = m.gpu ? 'يعمل على كرت الشاشة' : 'يعمل على المعالج'; notice(m.note ? `${m.note}، لذلك يعمل التحويل على المعالج. النتيجة متقاربة لكن الوقت أطول.` : ''); return; }
+  if (m.ev === 'fatal') { queue = []; if (j) status(j, 'error', m.msg); return next(); }
+  if (!j || m.id !== j.id) return;
+  if (cancelling && m.ev !== 'cancelled' && m.ev !== 'done' && m.ev !== 'error') return;
+  if (m.ev === 'decoding') status(j, 'running', 'جارٍ قراءة الصوت…');
+  else if (m.ev === 'started') { j.duration = m.duration; j.warn = m.warn || ''; j.t0 = performance.now(); status(j, 'running', 'جارٍ التفريغ…'); sync(); }
+  else if (m.ev === 'restart') { j.segs = []; j.pct = null; status(j, 'running', 'إعادة المحاولة على المعالج…'); render(j); }
+  else if (m.ev === 'segment') {
+    if (m.text) { j.segs.push({ start: m.start, end: m.end, text: m.text }); live(j); }
+    const f = Math.min(1, m.done / j.duration); if (f * 100 < (j.pct ?? 0)) return; j.pct = f * 100;
+    const el = (performance.now() - j.t0) / 1000, left = f > .02 && el > 8 ? el / f - el : 0;
+    status(j, 'running', `${Math.floor(j.pct)}% · ${clock(m.done)} من ${clock(j.duration)}` + (left > 5 ? ` · يتبقى نحو ${left < 90 ? Math.ceil(left / 10) * 10 + ' ثانية' : Math.ceil(left / 60) + ' دقيقة'}` : ''));
+  }
+  else if (m.ev === 'error') { status(j, 'error', m.msg); if (cancelling) queue = []; next(); }
+  else if (m.ev === 'cancelled') { status(j, 'cancelled', j.segs.length ? 'أُلغي. ما ظهر من النص لم يُحفظ.' : 'أُلغي'); const c = j; await next(); if (cur === c) await render(c); sync(); }
+  else if (m.ev === 'done') {
+    const err = await write(j, j.over || []);
+    status(j, err ? 'error' : 'done', err ? 'انتهى التفريغ لكن لم يُحفظ. ' + err : j.segs.length ? `تم خلال ${clock(m.took)}` : 'لم يُعثر على كلام في هذا المقطع');
+    if (cur === j) await render(j, true); next();
+  }
+});
+async function cancel() { cancelling = true; for (const q of queue) status(q, 'cancelled', 'لم يُحوَّل'); queue = []; status(run, 'running', 'جارٍ الإلغاء…'); sync(); invoke('cancel'); }
+
+/* ---------- الحفظ ---------- */
+async function write(j, overwrite) {
+  try {
+    const r = await invoke('save', { req: { path: j.path, duration: j.duration, segs: j.segs, text: j.text, overwrite } });
+    j.saved = r.saved; j.dirty = false; batch.push(...r.saved); if (r.locked) j.warn = 'الملف القديم مفتوح في برنامج آخر، فحُفظت النتيجة باسم جديد'; return null;
+  } catch (e) { return String(e); }
+}
+async function save() {
+  const j = cur; if (!j || j === run || !j.segs.length) return; stash();
+  const ex = await invoke('existing', { paths: [j.path] }); let over = [];
+  if (ex.length && S.conflict === 'ask') {
+    const a = await ask('الملف موجود', 'يوجد ملف بهذا الاسم في مكان الحفظ:', ex.map(p => p.split('\\').pop()), [['استبداله', 'over'], ['حفظ باسم جديد', 'new'], ['رجوع', null]]);
+    if (!a) return sync(); if (a === 'over') over = ex;
+  }
+  const err = await write(j, over); if (err) fail(err); else { if (j.state === 'error') status(j, 'done', 'تم الحفظ'); flash('تم الحفظ'); } sync();
+}
+async function copy() { const t = [...ed.children].map(p => (p.dataset.t ? `[${p.dataset.t}] ` : '') + p.innerText.trim()).filter(Boolean).join('\n\n'); await navigator.clipboard.writeText(t); flash('نُسخ النص'); }
+const welcome = () => { drawModels(); $('#welcome').showModal(); };
+
+/* ---------- البدء ---------- */
+(async () => {
+  B = await invoke('boot'); S = B.settings;
+  $('#lang').append(...LANGS.map(([v, t]) => el('option', { value: v, textContent: t })));
+  $('#threads').append(el('option', { value: 0, textContent: 'تلقائي' }), ...[...Array(B.cores)].map((_, i) => el('option', { value: i + 1, textContent: i + 1 })));
+  $('#ver').textContent = 'الإصدار ' + B.version; look(); fill(); draw(); tab('look');
+  dark.onchange = look;
+  $('#themeBtn').onclick = () => set({ theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' });
+  $('#settingsBtn').onclick = () => openSettings();
+  $$('[data-tab]').forEach(b => { b.onclick = () => tab(b.dataset.tab); b.onkeydown = e => { const s = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key]; if (s && b[s]) { e.preventDefault(); b[s].click(); b[s].focus(); } }; });
+  $$('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+  $$('.seg input').forEach(i => i.onchange = () => set({ [i.name]: i.value }));
+  $$('input[name=fmt]').forEach(i => i.onchange = () => { const f = $$('input[name=fmt]:checked').map(x => x.value); if (!f.length) i.checked = true; else set({ formats: f }); });
+  for (const n of ['awake', 'open_folder']) $('#' + n).onchange = e => set({ [n]: e.target.checked });
+  $('#stamps').onchange = async e => { stash(); await set({ stamps: e.target.checked }); render(cur); };
+  $('#font').oninput = e => { S.font = +e.target.value; look(); $('#fontOut').textContent = S.font; }; $('#font').onchange = () => set({});
+  $('#lang').onchange = e => set({ lang: e.target.value }); $('#terms').onchange = e => set({ terms: e.target.value });
+  $('#threads').onchange = e => set({ threads: +e.target.value }); $('#conflict').onchange = e => set({ conflict: e.target.value });
+  $('#folderPick').onclick = async () => { const d = await dialog.open({ directory: true, title: 'اختر مجلد الحفظ' }); if (d) set({ folder: d }); };
+  $('#folderReset').onclick = () => set({ folder: '' });
+  $('#customModel').onclick = $('#wCustom').onclick = pickModel;
+  $('#dataBtn').onclick = () => invoke('reveal', { path: B.dataDir }).catch(fail);
+  $('#resetBtn').onclick = async () => { if (await ask('إعادة الإعدادات الأصلية', 'ستعود كل الإعدادات إلى حالتها الأولى. النماذج ونتائجك السابقة تبقى كما هي.', [], [['إعادة الإعدادات', true], ['رجوع', false]])) set({ theme: 'auto', font: 18, lang: 'mixed', terms: '', formats: ['docx'], stamps: false, folder: '', conflict: 'ask', accel: 'auto', quality: 'best', threads: 0, open_folder: false, awake: true }); };
+  $('#pickBtn').onclick = $('#addBtn').onclick = browse;
+  $('#clearBtn').onclick = async () => { for (const j of jobs.filter(x => x.state === 'done')) await drop(j); };
+  $('#go').onclick = () => run ? cancel() : start();
+  $('#copyBtn').onclick = copy; $('#saveBtn').onclick = save;
+  $('#openBtn').onclick = () => invoke('reveal', { path: cur.saved[0] || S.folder || cur.path }).catch(fail);
+  addEventListener('keydown', e => { if (!e.ctrlKey || $('dialog[open]')) return; if (e.code === 'KeyS') { e.preventDefault(); save(); } if (e.code === 'KeyO') { e.preventDefault(); browse(); } if (e.code === 'KeyR' || e.code === 'KeyP') e.preventDefault(); });
+  addEventListener('contextmenu', e => { if (!e.target.closest('.editor, input')) e.preventDefault(); });
+  const w = tw.getCurrentWindow();
+  w.onDragDropEvent(({ payload: p }) => { $('#files').classList.toggle('hot', p.type === 'enter' || p.type === 'over'); if (p.type === 'drop' && !$('dialog[open]')) add(p.paths); });
+  w.onCloseRequested(async e => {
+    stash(); if (!run && !jobs.some(j => j.dirty)) { e.preventDefault(); return invoke('quit'); }
+    e.preventDefault(); if ($('#ask').open) return;
+    if (run ? await ask('التحويل ما زال جاريًا', 'إذا أغلقت التطبيق الآن فسيتوقف التحويل ولن يُحفظ نص المقطع الحالي.', [], [['إغلاق على أي حال', true], ['متابعة التحويل', false]])
+      : await ask('تعديلات غير محفوظة', 'لديك تعديلات لم تُحفظ. هل تغلق دون حفظها؟', jobs.filter(j => j.dirty).map(j => j.name), [['إغلاق دون حفظ', true], ['رجوع', false]])) invoke('quit');
+  });
+  listen('open-files', ({ payload }) => add(payload));
+  await w.show();
+  if (B.args.length) await add(B.args);
+  if (!B.modelReady) welcome(); else (jobs.length ? $('#go') : $('#pickBtn')).focus();
+})().catch(e => { document.body.textContent = 'تعذّر تشغيل الواجهة: ' + e; tw.getCurrentWindow().show(); });

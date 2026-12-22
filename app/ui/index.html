@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>مفرّغ</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+</svg>
+
+<header>
+  <h1>مفرّغ</h1>
+  <p id="engineState" class="muted" role="status">كل المعالجة تتم على جهازك</p>
+  <span class="grow"></span>
+  <button id="themeBtn" class="icon" aria-label="تبديل المظهر" title="تبديل المظهر"><svg><use href="#i-moon"/></svg></button>
+  <button id="settingsBtn" class="quiet"><svg><use href="#i-gear"/></svg>الإعدادات</button>
+</header>
+
+<p id="notice" class="notice" role="alert" hidden></p>
+
+<main>
+  <section class="side" aria-label="الملفات والتحويل">
+    <div id="files" class="files empty">
+      <div class="drop">
+        <h2>اسحب المقاطع إلى هنا</h2>
+        <p class="muted">ملفات صوت أو فيديو، ومنها تسجيلات واتساب</p>
+        <button id="pickBtn">اختيار ملفات</button>
+      </div>
+      <ul id="list" role="listbox" aria-label="قائمة الملفات"></ul>
+      <div class="listbar">
+        <button id="addBtn" class="quiet">إضافة ملفات</button>
+        <button id="clearBtn" class="quiet">إزالة المنتهية</button>
+      </div>
+    </div>
+    <div class="quick" id="quick">
+      <label for="lang">لغة المقطع</label>
+      <select id="lang"></select>
+      <label for="terms">أسماء ومصطلحات متوقعة <span class="muted">(اختياري، يحسّن الدقة)</span></label>
+      <input id="terms" maxlength="300" placeholder="مثل: سابك، رهف، GitHub" autocomplete="off" spellcheck="false">
+      <p class="muted dest" id="dest"></p>
+    </div>
+    <button id="go" class="primary" disabled>تحويل</button>
+  </section>
+
+  <section class="doc" aria-label="النص">
+    <div class="dochead">
+      <h2 id="docTitle"><bdi>النص</bdi></h2>
+      <p id="docMeta" class="muted"></p>
+    </div>
+    <div id="editor" class="editor" role="textbox" aria-multiline="true" aria-label="النص المفرّغ" spellcheck="false" data-empty="يظهر النص هنا أثناء التحويل، ويمكنك تعديله بعد الانتهاء."></div>
+    <div class="docbar">
+      <button id="copyBtn" disabled>نسخ النص</button>
+      <button id="saveBtn" disabled>حفظ</button>
+      <button id="openBtn" disabled>فتح مجلد النتائج</button>
+      <span id="flash" class="muted" role="status"></span>
+    </div>
+  </section>
+</main>
+
+<dialog id="settings" aria-labelledby="setTitle">
+  <div class="dlghead"><h2 id="setTitle">الإعدادات</h2><button class="icon" data-close aria-label="إغلاق"><svg><use href="#i-x"/></svg></button></div>
+  <div class="setwrap">
+    <nav role="tablist" aria-label="أقسام الإعدادات">
+      <button role="tab" data-tab="look">المظهر</button>
+      <button role="tab" data-tab="model">النموذج والأداء</button>
+      <button role="tab" data-tab="save">الحفظ</button>
+      <button role="tab" data-tab="about">حول التطبيق</button>
+    </nav>
+    <div class="panes">
+      <div role="tabpanel" data-pane="look">
+        <fieldset><legend>المظهر</legend>
+          <div class="seg" data-set="theme"><label><input type="radio" name="theme" value="auto">مثل ويندوز</label><label><input type="radio" name="theme" value="light">نهاري</label><label><input type="radio" name="theme" value="dark">ليلي</label></div>
+        </fieldset>
+        <div class="field"><label for="font">حجم خط النص</label><input type="range" id="font" min="14" max="30" step="1"><output id="fontOut"></output></div>
+        <p id="fontSample" class="sample">افتح الـ terminal واكتب git commit</p>
+      </div>
+      <div role="tabpanel" data-pane="model">
+        <div id="models"></div>
+        <button id="customModel" class="quiet">اختيار ملف نموذج موجود لديّ</button>
+        <fieldset><legend>جودة التفريغ</legend>
+          <div class="seg" data-set="quality"><label><input type="radio" name="quality" value="best">الأدق</label><label><input type="radio" name="quality" value="fast">الأسرع</label></div>
+        </fieldset>
+        <fieldset id="accelField"><legend>المعالجة</legend>
+          <div class="seg" data-set="accel"><label><input type="radio" name="accel" value="auto">كرت الشاشة إن توفر</label><label><input type="radio" name="accel" value="cpu">المعالج فقط</label></div>
+        </fieldset>
+        <div class="field"><label for="threads">أنوية المعالج المستخدمة</label><select id="threads"></select></div>
+        <label class="check"><input type="checkbox" id="awake">منع سكون الجهاز أثناء التحويل</label>
+      </div>
+      <div role="tabpanel" data-pane="save">
+        <fieldset><legend>صيغ الحفظ</legend>
+          <label class="check"><input type="checkbox" name="fmt" value="docx">ملف Word</label>
+          <label class="check"><input type="checkbox" name="fmt" value="txt">نص عادي (txt)</label>
+          <label class="check"><input type="checkbox" name="fmt" value="srt">ملف ترجمة للفيديو (srt)</label>
+        </fieldset>
+        <label class="check"><input type="checkbox" id="stamps">إظهار التوقيت داخل النص</label>
+        <fieldset><legend>مكان الحفظ</legend>
+          <p id="folderNow"></p>
+          <button id="folderPick">اختيار مجلد</button> <button id="folderReset" class="quiet">الحفظ بجانب المقطع</button>
+        </fieldset>
+        <div class="field"><label for="conflict">إذا كان الملف موجودًا</label>
+          <select id="conflict"><option value="ask">اسألني</option><option value="new">احفظ باسم جديد دائمًا</option></select></div>
+        <label class="check"><input type="checkbox" id="open_folder">فتح مجلد النتائج عند انتهاء كل الملفات</label>
+      </div>
+      <div role="tabpanel" data-pane="about">
+        <p><strong>مفرّغ</strong> <bdi id="ver"></bdi></p>
+        <p>يحوّل الصوت والفيديو إلى نص على جهازك. لا يُرفع أي مقطع إلى الإنترنت، ولا يتصل التطبيق بالشبكة إلا إذا طلبت تحميل نموذج.</p>
+        <p>التفريغ الآلي يخطئ أحيانًا، خصوصًا في الأسماء والكلام المتداخل والصوت المشوش. راجع النص قبل اعتماده.</p>
+        <p class="muted">لإزالة التطبيق: إعدادات ويندوز ← التطبيقات ← مفرغ ← إلغاء التثبيت.</p>
+        <button id="dataBtn">فتح مجلد بيانات التطبيق</button> <button id="resetBtn" class="quiet">إعادة الإعدادات الأصلية</button>
+        <p class="muted small">يستخدم whisper.cpp ونماذج Whisper من OpenAI وSilero VAD (رخصة MIT) وخط IBM Plex Sans Arabic (رخصة OFL).</p>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="welcome" aria-labelledby="wTitle">
+  <h2 id="wTitle">خطوة واحدة قبل البدء</h2>
+  <p>يحتاج التطبيق إلى نموذج التفريغ، ويُحمَّل مرة واحدة فقط. بعدها يعمل بلا إنترنت، ولا تُرفع مقاطعك إلى أي مكان.</p>
+  <div id="wModels"></div>
+  <div class="dlgbar"><button id="wCustom" class="quiet">لديّ ملف النموذج</button><span class="grow"></span><button data-close>لاحقًا</button></div>
+</dialog>
+
+<dialog id="ask" role="alertdialog" aria-labelledby="askTitle" aria-describedby="askText">
+  <h2 id="askTitle"></h2><p id="askText"></p><ul id="askList"></ul><div class="dlgbar" id="askBtns"></div>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

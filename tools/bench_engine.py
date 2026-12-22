@@ -16,7 +16,7 @@ def until(*k):
     sys.exit(f"انتهى المحرك: {p.wait()}")
 t = time.time()
 send(dict(cmd="load", model=str(Path(model).resolve()), vad=str(Path(__file__).resolve().parents[1] / "engine/assets/silero-vad.ggml"), gpu="--gpu" in sys.argv, fast="--fast" in sys.argv))
-print("load", until("ready", "fatal")[-1], round(time.time() - t, 1)); res = {}
+print("load", until("ready", "fatal")[-1], round(time.time() - t, 1), flush=True); res = {}
 for i, f in enumerate(files):
     f, _, ref = f.partition("=")
     send(dict(cmd="job", id=i, path=str(Path(f).resolve()), lang="mixed")); ev = until("done", "error", "failed")

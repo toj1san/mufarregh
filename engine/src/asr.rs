@@ -53,7 +53,8 @@ impl Asr {
 
     fn arabic_somewhere(&mut self, wins: &[Window]) -> Result<bool, WhisperError> {
         let ar = get_lang_id("ar").unwrap_or(0) as usize;
-        for w in wins.iter().step_by((wins.len() / 8).max(1)) {
+        // كل فحص يكلف مرور مشفّر كامل، فنكتفي بثلاث عينات ونتوقف عند أول عربي
+        for w in wins.iter().step_by(wins.len().div_ceil(3).max(1)) {
             self.state.pcm_to_mel(&w.pcm, self.threads as usize)?;
             let (_, probs) = self.state.lang_detect(0, self.threads as usize)?;
             if probs.get(ar).copied().unwrap_or(0.0) >= 0.10 {
@@ -99,8 +100,11 @@ impl Asr {
             p.set_print_realtime(false);
             p.set_print_timestamps(false);
             p.set_print_special(false);
-            let c = cancel.clone();
-            p.set_abort_callback_safe(move || c.load(Ordering::Relaxed));
+            // set_abort_callback_safe في whisper-rs 0.16 تقرأ مؤشرًا من نوع خاطئ، لذلك نربطها مباشرة
+            unsafe {
+                p.set_abort_callback(Some(aborted));
+                p.set_abort_callback_user_data(Arc::as_ptr(cancel) as *mut std::ffi::c_void);
+            }
             let r = self.state.full(p, &w.pcm);
             if cancel.load(Ordering::Relaxed) {
                 return Ok(false);
@@ -123,6 +127,10 @@ impl Asr {
         let _ = &self.ctx;
         Ok(true)
     }
+}
+
+unsafe extern "C" fn aborted(flag: *mut std::ffi::c_void) -> bool {
+    (*(flag as *const AtomicBool)).load(Ordering::Relaxed)
 }
 
 fn logprob(s: &WhisperSegment) -> f32 {
