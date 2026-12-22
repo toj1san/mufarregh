@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# يبني محركين: عادي (AVX2) ومتوافق مع المعالجات القديمة (SSE4.2).   ./build-engine.sh [fast|compat|gpu]
+set -e; cd "$(dirname "$0")"
+export PATH="/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin:$PATH"
+export WHISPER_DONT_GENERATE_BINDINGS=1 GGML_NATIVE=OFF GGML_SSE42=ON GGML_CCACHE=OFF
+v=ON; [ "$1" = compat ] && v=OFF
+export GGML_AVX=$v GGML_AVX2=$v GGML_FMA=$v GGML_F16C=$v GGML_BMI2=$v
+[ "$1" = gpu ] && F="--features gpu"
+cargo build --release -p mufarregh-engine --target-dir "target/$1" $F

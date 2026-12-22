@@ -1,0 +1,20 @@
+[package]
+name = "mufarregh-engine"
+version = "2.0.0"
+edition = "2021"
+description = "محرك التفريغ المحلي لتطبيق مفرّغ"
+
+[features]
+gpu = ["whisper-rs/vulkan"]
+
+[dependencies]
+whisper-rs = "0.16"
+symphonia = { version = "0.5", features = ["all"] }
+symphonia-adapter-libopus = "0.2"
+rubato = "0.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }

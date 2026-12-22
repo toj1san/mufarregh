@@ -1,0 +1,77 @@
+//! عملية التفريغ المستقلة: أوامر JSON سطرًا سطرًا على stdin، وأحداث على stdout.
+//! انفصالها عن الواجهة يعني أن أي انهيار في تعريف كرت الشاشة لا يغلق التطبيق.
+mod asr;
+mod audio;
+#[cfg(windows)]
+mod mf;
+
+use serde::Deserialize;
+use serde_json::json;
+use std::{io::{BufRead, Write}, path::Path, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc}, time::Instant};
+
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "lowercase")]
+enum Cmd {
+    Load { model: String, vad: String, #[serde(default)] gpu: bool, #[serde(default)] threads: i32, #[serde(default)] fast: bool },
+    Job { id: u64, path: String, lang: String, #[serde(default)] terms: String },
+    Cancel,
+}
+
+fn emit(v: serde_json::Value) {
+    let mut o = std::io::stdout().lock();
+    if writeln!(o, "{v}").and_then(|_| o.flush()).is_err() {
+        std::process::exit(0); // أُغلقت الواجهة
+    }
+}
+
+fn main() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = mpsc::channel::<Cmd>();
+    let c = cancel.clone();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            match serde_json::from_str::<Cmd>(line.trim_start_matches('\u{feff}')) {
+                Ok(Cmd::Cancel) => c.store(true, Ordering::Relaxed),
+                Ok(m) => {
+                    if matches!(m, Cmd::Job { .. }) { c.store(false, Ordering::Relaxed) }
+                    if tx.send(m).is_err() { break }
+                }
+                Err(e) => eprintln!("أمر غير مفهوم: {e}"),
+            }
+        }
+        if std::env::var_os("MUFARREGH_KEEP").is_none() { std::process::exit(0) } // انتهت الواجهة
+    });
+    let mut asr: Option<asr::Asr> = None;
+    for m in rx {
+        match m {
+            Cmd::Load { model, vad, gpu, threads, fast } => {
+                let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+                let threads = if threads > 0 { threads } else { (cores / 2).clamp(1, 12) as i32 };
+                let gpu = gpu && cfg!(feature = "gpu");
+                asr = None;
+                let q = if fast { asr::Quality::Fast } else { asr::Quality::Best };
+                match asr::Asr::load(&model, &vad, gpu, threads, q) {
+                    Ok(a) => { asr = Some(a); emit(json!({"ev":"ready","gpu":gpu})) }
+                    Err(e) => { eprintln!("load: {e:?}"); emit(json!({"ev":"fatal","msg":"تعذّر تشغيل النموذج. قد يكون ملفه ناقصًا أو أن الذاكرة لا تكفي. جرّب نموذجًا أخف من الإعدادات."})) }
+                }
+            }
+            Cmd::Job { id, path, lang, terms } => {
+                let Some(a) = asr.as_mut() else { emit(json!({"ev":"error","id":id,"msg":"النموذج غير جاهز."})); continue };
+                emit(json!({"ev":"decoding","id":id}));
+                let au = match audio::decode(Path::new(&path)) {
+                    Ok(x) => x,
+                    Err(m) => { emit(json!({"ev":"error","id":id,"msg":m})); continue }
+                };
+                emit(json!({"ev":"started","id":id,"duration":au.pcm.len() as f64 / audio::SR as f64,"warn":au.warn}));
+                let t = Instant::now();
+                match a.run(&au.pcm, &lang, &terms, &cancel, |s, e, t, d| emit(json!({"ev":"segment","id":id,"start":s,"end":e,"text":t,"done":d}))) {
+                    Ok(true) => emit(json!({"ev":"done","id":id,"took":t.elapsed().as_secs_f64()})),
+                    Ok(false) => emit(json!({"ev":"cancelled","id":id})),
+                    Err(e) => { eprintln!("run: {e:?}"); emit(json!({"ev":"failed","id":id,"msg":"توقف التفريغ بسبب خطأ في المحرك."})) }
+                }
+            }
+            Cmd::Cancel => {}
+        }
+    }
+}

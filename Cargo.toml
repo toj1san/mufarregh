@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["engine"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# نسخة whisper-rs-sys 0.15.0 كما هي، بعد حذف فحص أحجام بُنى glibc حتى تُبنى على ويندوز دون libclang
+[patch.crates-io]
+whisper-rs-sys = { path = "vendor/whisper-rs-sys" }
