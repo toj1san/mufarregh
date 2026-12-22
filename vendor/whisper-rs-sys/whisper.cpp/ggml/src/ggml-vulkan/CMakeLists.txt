@@ -148,6 +148,8 @@ if (Vulkan_FOUND)
 
     ExternalProject_Add(
         vulkan-shaders-gen
+        PREFIX ${CMAKE_BINARY_DIR}/v # short path: MSBuild FileTracker breaks at 260 chars
+        BINARY_DIR ${CMAKE_BINARY_DIR}/v/b
         SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vulkan-shaders
         CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}/$<CONFIG>
                    -DCMAKE_INSTALL_BINDIR=.

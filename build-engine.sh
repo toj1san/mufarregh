@@ -11,6 +11,4 @@ export GGML_AVX=$v GGML_AVX2=$v GGML_FMA=$v GGML_F16C=$v GGML_BMI2=$v
 if [ "$1" = gpu ]; then # يحتاج Vulkan SDK؛ إن لم يُضبط VULKAN_SDK تُستخدم نسخة محلية في .tools/vk
   F="--features gpu"; export VULKAN_SDK="${VULKAN_SDK:-$(cygpath -m "$PWD/.tools/vk/Library")}"; export PATH="$(cygpath "$VULKAN_SDK")/bin:$PATH"
 fi
-D="target/$1"; [ "$1" = gpu ] && D="$(cygpath -m "${TEMP:-/tmp}")/mg" # مسار قصير: بناء Vulkan يتجاوز حد 260 حرفًا
-cargo build --release -p mufarregh-engine --target-dir "$D" $F
-if [ "$1" = gpu ]; then mkdir -p target/gpu/release; cp "$D/release/mufarregh-engine.exe" target/gpu/release/; fi
+cargo build --release -p mufarregh-engine --target-dir "target/$1" $F

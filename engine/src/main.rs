@@ -24,6 +24,11 @@ fn emit(v: serde_json::Value) {
     }
 }
 
+#[cfg(feature = "gpu")]
+fn device() -> Option<String> { whisper_rs::vulkan::list_devices().first().map(|d| d.name.clone()) }
+#[cfg(not(feature = "gpu"))]
+fn device() -> Option<String> { None }
+
 fn main() {
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<Cmd>();
@@ -50,9 +55,15 @@ fn main() {
                 let threads = if threads > 0 { threads } else { (cores / 2).clamp(1, 12) as i32 };
                 let gpu = gpu && cfg!(feature = "gpu");
                 asr = None;
+                let device = if gpu { device() } else { None };
+                if gpu && device.is_none() { // يتولى التطبيق الانتقال إلى المعالج مع تنبيه
+                    eprintln!("load: no usable gpu");
+                    emit(json!({"ev":"fatal","msg":"لا يوجد كرت شاشة مناسب."}));
+                    continue;
+                }
                 let q = if fast { asr::Quality::Fast } else { asr::Quality::Best };
                 match asr::Asr::load(&model, &vad, gpu, threads, q) {
-                    Ok(a) => { asr = Some(a); emit(json!({"ev":"ready","gpu":gpu})) }
+                    Ok(a) => { asr = Some(a); emit(json!({"ev":"ready","gpu":gpu,"device":device})) }
                     Err(e) => { eprintln!("load: {e:?}"); emit(json!({"ev":"fatal","msg":"تعذّر تشغيل النموذج. قد يكون ملفه ناقصًا أو أن الذاكرة لا تكفي. جرّب نموذجًا أخف من الإعدادات."})) }
                 }
             }

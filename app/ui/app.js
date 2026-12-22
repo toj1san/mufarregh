@@ -189,7 +189,7 @@ let liveT; const live = j => { liveT ??= setTimeout(() => { liveT = null; if (cu
 listen('engine', async ({ payload: m }) => {
   const j = run;
   if (m.ev === 'loading') { if (j) status(j, 'running', 'جارٍ تشغيل النموذج…'); return; }
-  if (m.ev === 'ready') { $('#engineState').textContent = m.gpu ? 'يعمل على كرت الشاشة' : 'يعمل على المعالج'; notice(m.note ? `${m.note}، لذلك يعمل التحويل على المعالج. النتيجة متقاربة لكن الوقت أطول.` : ''); return; }
+  if (m.ev === 'ready') { $('#engineState').textContent = m.gpu ? `يعمل على كرت الشاشة \u2068${m.device}\u2069` : 'يعمل على المعالج'; notice(m.note ? `${m.note}، لذلك يعمل التحويل على المعالج. النتيجة متقاربة لكن الوقت أطول.` : ''); return; }
   if (m.ev === 'fatal') { queue = []; if (j) status(j, 'error', m.msg); return next(); }
   if (!j || m.id !== j.id) return;
   if (cancelling && m.ev !== 'cancelled' && m.ev !== 'done' && m.ev !== 'error') return;
