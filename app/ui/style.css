@@ -103,7 +103,6 @@ legend, .field label { font-weight: 500; padding: 0; margin-bottom: 6px }
 .seg input, .check input { width: 18px; height: 18px; margin: 0 }
 .field { display: grid; grid-template-columns: auto minmax(160px, 1fr) auto; align-items: center; gap: 14px; width: 100% }
 .field label { margin: 0 }
-.sample { font-size: var(--font); background: var(--surface); padding: 8px 16px; border-radius: 8px; width: 100% }
 #models, #wModels { display: flex; flex-direction: column; width: 100% }
 .model { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line) }
 .model b { font-weight: 600 }

@@ -842,6 +842,22 @@ void ggml_vec_dot_mxfp4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const vo
     *s = sumf;
 }
 
+#if defined(__SSSE3__) && !defined(__AVX__)
+// mufarregh: SSSE3 paths for q5_0 and q8_0, for CPUs without AVX
+static inline __m128i mf_bytes_from_bits_16(const uint8_t * x) { // 16 bits to 16 bytes { 0x00, 0xFF }
+    uint16_t x16;
+    memcpy(&x16, x, sizeof(x16));
+    const __m128i shuf = _mm_set_epi8(1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+    const __m128i bits = _mm_shuffle_epi8(_mm_set1_epi16((short) x16), shuf);
+    return _mm_cmpeq_epi8(_mm_or_si128(bits, _mm_set1_epi64x(0x7fbfdfeff7fbfdfe)), _mm_set1_epi8(-1));
+}
+
+static inline float mf_hsum_float_4(const __m128 x) {
+    const __m128 a = _mm_add_ps(x, _mm_movehl_ps(x, x));
+    return _mm_cvtss_f32(_mm_add_ss(a, _mm_shuffle_ps(a, a, 1)));
+}
+#endif
+
 void ggml_vec_dot_q5_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
     const int qk = QK8_0;
     const int nb = n / qk;
@@ -913,6 +929,25 @@ void ggml_vec_dot_q5_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const voi
     }
 
     *s = hsum_float_8(acc);
+#elif defined(__SSSE3__)
+    __m128 acc = _mm_setzero_ps();
+    const __m128i low  = _mm_set1_epi8(0x0F);
+    const __m128i high = _mm_set1_epi8((char)0xF0);
+
+    for (; ib < nb; ++ib) {
+        const __m128 d = _mm_set1_ps(GGML_CPU_FP16_TO_FP32(x[ib].d) * GGML_CPU_FP16_TO_FP32(y[ib].d));
+
+        const __m128i q = _mm_loadu_si128((const __m128i *)x[ib].qs);
+        const __m128i x0 = _mm_or_si128(_mm_and_si128(q, low),                    _mm_andnot_si128(mf_bytes_from_bits_16(x[ib].qh),     high));
+        const __m128i x1 = _mm_or_si128(_mm_and_si128(_mm_srli_epi16(q, 4), low), _mm_andnot_si128(mf_bytes_from_bits_16(x[ib].qh + 2), high));
+
+        const __m128i p0 = mul_sum_i8_pairs(x0, _mm_loadu_si128((const __m128i *)y[ib].qs));
+        const __m128i p1 = mul_sum_i8_pairs(x1, _mm_loadu_si128((const __m128i *)(y[ib].qs + 16)));
+
+        acc = _mm_add_ps(acc, _mm_mul_ps(d, _mm_cvtepi32_ps(_mm_add_epi32(p0, p1))));
+    }
+
+    *s = mf_hsum_float_4(acc);
 #else
     UNUSED(nb);
     UNUSED(ib);
@@ -1062,6 +1097,19 @@ void ggml_vec_dot_q8_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const voi
     }
 
     sumf = hsum_float_8(accum);
+#elif defined(__SSSE3__)
+    __m128 acc = _mm_setzero_ps();
+
+    for (; ib < nb; ++ib) {
+        const __m128 d = _mm_set1_ps(GGML_CPU_FP16_TO_FP32(x[ib].d) * GGML_CPU_FP16_TO_FP32(y[ib].d));
+
+        const __m128i p0 = mul_sum_i8_pairs(_mm_loadu_si128((const __m128i *)x[ib].qs),        _mm_loadu_si128((const __m128i *)y[ib].qs));
+        const __m128i p1 = mul_sum_i8_pairs(_mm_loadu_si128((const __m128i *)(x[ib].qs + 16)), _mm_loadu_si128((const __m128i *)(y[ib].qs + 16)));
+
+        acc = _mm_add_ps(acc, _mm_mul_ps(d, _mm_cvtepi32_ps(_mm_add_epi32(p0, p1))));
+    }
+
+    sumf = mf_hsum_float_4(acc);
 #endif
     for (; ib < nb; ++ib) {
         int sumi = 0;

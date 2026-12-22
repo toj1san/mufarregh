@@ -1,6 +1,6 @@
 [package]
 name = "mufarregh"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2021"
 description = "مفرّغ: تحويل الصوت والفيديو إلى نص على جهازك"
 
