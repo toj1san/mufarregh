@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const LANGS = [['mixed', 'مختلط / تلقائي'], ['ar', 'العربية'], ['en', 'الإنجليزية'], ['fr', 'الفرنسية'], ['es', 'الإسبانية'], ['de', 'الألمانية'], ['tr', 'التركية'], ['ur', 'الأردية'], ['hi', 'الهندية'], ['fa', 'الفارسية'], ['id', 'الإندونيسية'], ['bn', 'البنغالية'], ['tl', 'الفلبينية'], ['ru', 'الروسية'], ['zh', 'الصينية'], ['ja', 'اليابانية'], ['ko', 'الكورية'], ['it', 'الإيطالية'], ['pt', 'البرتغالية']];
 const MODEL_TEXT = {
   large: ['النموذج الدقيق', 'أفضل دقة للكلام المختلط. مناسب لجهاز فيه كرت شاشة أو معالج قوي.'],
-  turbo: ['النموذج الخفيف', 'أسرع بكثير وأخف على اللابتوبات، ودقته أقل قليلًا.'],
+  turbo: ['النموذج الخفيف', 'أسرع وأصغر، وأنسب للابتوبات. دقته أقل من النموذج الدقيق.'],
 };
 let S, B, jobs = [], cur = null, run = null, queue = [], nextId = 1, dl = {}, cancelling = false;
 
@@ -12,6 +12,8 @@ let S, B, jobs = [], cur = null, run = null, queue = [], nextId = 1, dl = {}, ca
 const el = (t, p = {}, ...c) => { const e = Object.assign(document.createElement(t), p); e.append(...c); return e; };
 const clock = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), p = n => String(n).padStart(2, '0'); return (h ? h + ':' + p(m) : p(m)) + ':' + p(s % 60); };
 const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' جيجابايت' : Math.round(n / 1e6) + ' ميجابايت';
+/** الامتداد وما يلاصقه يبقى من اليسار لليمين داخل الأسماء العربية */
+const nice = n => n.replace(/[A-Za-z0-9._()\-]+$/, '\u2066$&\u2069');
 let flashT; const flash = t => { $('#flash').textContent = t; clearTimeout(flashT); flashT = setTimeout(() => $('#flash').textContent = '', 6000); };
 function notice(t) { $('#notice').textContent = t || ''; $('#notice').hidden = !t; }
 const fail = e => ask('تعذّر إكمال العملية', String(e), [], [['حسنًا', 1]]);
@@ -21,7 +23,7 @@ function ask(title, text, items, buttons) {
   return new Promise(res => {
     const d = $('#ask'), last = buttons.at(-1)[1]; let out = last;
     $('#askTitle').textContent = title; $('#askText').textContent = text;
-    $('#askList').replaceChildren(...items.slice(0, 8).map(i => el('li', {}, el('bdi', { textContent: i }))), ...(items.length > 8 ? [el('li', { textContent: `و${items.length - 8} غيرها` })] : []));
+    $('#askList').replaceChildren(...items.slice(0, 8).map(i => el('li', {}, el('bdi', { textContent: nice(i) }))), ...(items.length > 8 ? [el('li', { textContent: `و${items.length - 8} غيرها` })] : []));
     $('#askBtns').replaceChildren(...buttons.map(([t, v], i) => el('button', { textContent: t, autofocus: i === 0, onclick: () => { out = v; d.close(); } })));
     d.onclose = () => res(out); d.showModal();
   });
@@ -55,7 +57,7 @@ function openSettings(t = 'look') { tab(t); drawModels(); if (!$('#settings').op
 
 /* ---------- النماذج ---------- */
 function drawModels() {
-  const weak = B.ram < 12 || B.cores < 8 || !B.gpuBuild, rec = weak ? 'turbo' : 'large';
+  const weak = B.ram < 12 || B.cores < 8, rec = weak ? 'turbo' : 'large';
   const rows = () => [...B.models].sort(a => a.id === rec ? -1 : 1).map(m => {
     const [name, desc] = MODEL_TEXT[m.id], d = dl[m.id], on = S.model === m.id && m.ready, acts = el('div', { className: 'acts' });
     if (d?.on) acts.append(el('button', { textContent: 'إيقاف', onclick: () => invoke('stop_download') }));
@@ -114,7 +116,7 @@ async function drop(j) {
 function row(j) {
   j.li ??= (() => {
     const li = el('li', { role: 'option', onclick: () => select(j), onkeydown: e => { if (e.key === 'Delete') drop(j); if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(j); } const s = { ArrowDown: 'nextSibling', ArrowUp: 'previousSibling' }[e.key]; if (s && li[s]) { e.preventDefault(); li[s].focus(); li[s].click(); } } });
-    li.append(el('div', { className: 'name', title: j.path }, el('bdi', { textContent: j.name })), el('div', { className: 'st' }), el('button', { className: 'icon rm', ariaLabel: `إزالة ${j.name}`, title: 'إزالة من القائمة', onclick: e => { e.stopPropagation(); drop(j); } }), el('div', { className: 'bar' }, el('i')));
+    li.append(el('div', { className: 'name', title: j.path }, el('bdi', { textContent: nice(j.name) })), el('div', { className: 'st' }), el('button', { className: 'icon rm', ariaLabel: `إزالة ${j.name}`, title: 'إزالة من القائمة', onclick: e => { e.stopPropagation(); drop(j); } }), el('div', { className: 'bar' }, el('i')));
     li.querySelector('.rm').innerHTML = '<svg><use href="#i-x"/></svg>'; return li;
   })();
   const { li } = j; li.dataset.s = j.state; li.tabIndex = cur === j || (!cur && jobs[0] === j) ? 0 : -1; li.setAttribute('aria-selected', cur === j);
@@ -150,8 +152,8 @@ function sync() {
   for (const s of ['#lang', '#terms']) $(s).disabled = busy;
   ed.contentEditable = !!can; $('#copyBtn').disabled = !(j && j.segs.length); $('#saveBtn').disabled = !can; $('#openBtn').disabled = !j;
   $('#saveBtn').textContent = j?.dirty || ed.dataset.touched ? 'حفظ التعديلات' : 'حفظ';
-  $('#docTitle bdi').textContent = j ? j.name : 'النص';
-  const m = []; if (j?.duration) m.push(`المدة ${clock(j.duration)}`); if (j?.saved.length) m.push('حُفظ باسم ' + j.saved.map(p => '\u2068' + p.split('\\').pop() + '\u2069').join(' و')); if (j?.warn) m.push(j.warn);
+  $('#docTitle bdi').textContent = j ? nice(j.name) : 'النص';
+  const m = []; if (j?.duration) m.push(`المدة ${clock(j.duration)}`); if (j?.saved.length) m.push('حُفظ باسم ' + j.saved.map(p => '\u2068' + nice(p.split('\\').pop()) + '\u2069').join(' و')); if (j?.warn) m.push(j.warn);
   $('#docMeta').textContent = m.join(' · '); $('#clearBtn').disabled = !jobs.some(x => x.state === 'done');
 }
 
@@ -220,7 +222,7 @@ async function save() {
   const j = cur; if (!j || j === run || !j.segs.length) return; stash();
   const ex = await invoke('existing', { paths: [j.path] }); let over = [];
   if (ex.length && S.conflict === 'ask') {
-    const a = await ask('الملف موجود', 'يوجد ملف بهذا الاسم في مكان الحفظ:', ex.map(p => p.split('\\').pop()), [['استبداله', 'over'], ['حفظ باسم جديد', 'new'], ['رجوع', null]]);
+    const a = await ask('الملف موجود', 'يوجد ملف بهذا الاسم في مكان الحفظ:', ex.map(p => p.split('\\').pop()), [['حفظ باسم جديد', 'new'], ['استبداله', 'over'], ['رجوع', null]]);
     if (!a) return sync(); if (a === 'over') over = ex;
   }
   const err = await write(j, over); if (err) fail(err); else { if (j.state === 'error') status(j, 'done', 'تم الحفظ'); flash('تم الحفظ'); } sync();
