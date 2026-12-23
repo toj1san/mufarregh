@@ -12,10 +12,28 @@ pub fn is_rtl_char(c: char) -> bool {
     matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff)
 }
 
-/// فقرة فيها حضور عربي معتبر تُعرض من اليمين حتى لو بدأت بكلمة إنجليزية.
+/// اتجاه النص كله لا الفقرة: ما فيه كلام عربي يبدأ كل سطر فيه من اليمين، ولو كان السطر إنجليزيًا كله،
+/// حتى لا تقفز القراءة بين الجهتين. ويبقى الأجنبي الصرف من اليسار (مع كلمة عربية شاردة أو اثنتين).
 pub fn is_rtl(t: &str) -> bool {
     let w: Vec<&str> = t.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).collect();
-    w.is_empty() || w.iter().filter(|w| w.chars().any(is_rtl_char)).count() * 4 >= w.len()
+    w.is_empty() || w.iter().filter(|w| w.chars().any(is_rtl_char)).count() * 30 >= w.len()
+}
+
+/// «…من الـ network. Good morning»: بلا علامة تُعرض الجملتان كتلة واحدة من اليسار. توضع علامة اتجاه لا تظهر
+/// بعد الجملة المنتهية إن كان فيها عربي، فتبدأ الإنجليزية التالية من موضعها يمينًا. (مثلها pin في app.js)
+pub fn flow(t: &str) -> String {
+    let (mut o, mut ar, mut end) = (String::with_capacity(t.len() + 8), false, false);
+    let mut it = t.chars().peekable();
+    while let Some(c) = it.next() {
+        o.push(c);
+        ar |= is_rtl_char(c) && c.is_alphabetic();
+        if matches!(c, '.' | '!' | '?' | '؟' | '…') { end = true } else if !c.is_whitespace() { end = false }
+        if end && it.peek().is_some_and(|n| n.is_whitespace()) {
+            if ar && c != ' ' { o.push('\u{200f}') }
+            ar = false;
+        }
+    }
+    o
 }
 
 pub fn clock(sec: f64) -> String {
@@ -24,12 +42,11 @@ pub fn clock(sec: f64) -> String {
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
 }
 
-fn para(start: f64, words: &[&str]) -> Para {
-    let text = words.join(" ");
-    Para { start, rtl: is_rtl(&text), text }
-}
+pub fn all_rtl(segs: &[Seg]) -> bool { is_rtl(&segs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ")) }
 
 pub fn paragraphs(segs: &[Seg]) -> Vec<Para> {
+    let rtl = all_rtl(segs);
+    let para = |start: f64, words: &[&str]| Para { start, rtl, text: words.join(" ") };
     let mut out = vec![];
     let (mut buf, mut start, mut words): (Vec<&str>, f64, usize) = (vec![], 0.0, 0);
     for (i, s) in segs.iter().enumerate() {
@@ -37,8 +54,8 @@ pub fn paragraphs(segs: &[Seg]) -> Vec<Para> {
             let p = &segs[i - 1];
             let gap = s.start - p.end;
             let ended = p.text.trim_end().ends_with(['.', '!', '؟', '?', '…']);
-            // انتقال كامل من لغة عربية إلى أجنبية أو العكس يبدأ فقرة، ليصح اتجاه كل منهما
-            let turn = words >= 8 && ended && is_rtl(&p.text) != is_rtl(&s.text) && s.text.split_whitespace().count() >= 8;
+            // جملة إنجليزية كاملة بعد كلام عربي أو العكس: في سطر مستقل، فتسهل متابعتها
+            let turn = words >= 8 && (ended || gap >= 0.5) && is_rtl(&p.text) != is_rtl(&s.text) && s.text.split_whitespace().count() >= 3;
             if gap >= 2.0 || turn || (words >= 45 && (ended || gap >= 0.6)) || words >= 90 {
                 out.push(para(start, &buf));
                 buf.clear();
@@ -79,9 +96,10 @@ pub fn retime(segs: &[Seg], text: &str) -> (Vec<Para>, Vec<Seg>) {
     let blocks: Vec<Vec<&str>> = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).filter(|b| !b.is_empty()).collect();
     let tok: Vec<&str> = blocks.concat();
     let own = owners(segs, &tok);
+    let rtl = is_rtl(text);
     let (mut paras, mut k) = (vec![], 0);
     for b in &blocks {
-        paras.push(para(segs.get(own[k]).map_or(0.0, |s| s.start), b));
+        paras.push(Para { start: segs.get(own[k]).map_or(0.0, |s| s.start), rtl, text: b.join(" ") });
         k += b.len();
     }
     let mut out: Vec<Seg> = segs.iter().map(|s| Seg { text: String::new(), ..s.clone() }).collect();
@@ -106,8 +124,15 @@ mod tests {
     fn split_and_direction() {
         let p = paragraphs(&segs());
         assert_eq!(p.len(), 2);
-        assert!(p[0].rtl && !p[1].rtl && p[1].start == 15.0);
+        assert!(p[0].rtl && p[1].rtl && p[1].start == 15.0); // سطر إنجليزي داخل نص عربي: من اليمين أيضًا
+        assert!(!paragraphs(&segs()[2..])[0].rtl); // إنجليزي صرف
+        assert!(retime(&segs(), "سطر عربي\nOnly English here").0.iter().all(|p| p.rtl));
         assert!(is_rtl("I think we should start with the design first، وبعدها نشوف وش يصير"));
+    }
+    #[test]
+    fn flows_from_right() {
+        assert_eq!(flow("من الـ network. Good morning. Today 3.5 is ok. وش رايك؟ OK"), "من الـ network.\u{200f} Good morning. Today 3.5 is ok. وش رايك؟\u{200f} OK");
+        assert_eq!(flow("Only English. Here"), "Only English. Here");
     }
     #[test]
     fn edits_keep_time() {

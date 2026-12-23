@@ -134,10 +134,10 @@ impl Asr {
     /// الجهاز البطيء يتخطى المؤقت ويكتب جملة جملة، ويجمع ما تراكم في نافذة واحدة حتى يلحق بالمتكلم.
     pub fn live(&mut self, mic: &Mic, lang: &str, terms: &str, cancel: &Arc<AtomicBool>, mut on: impl FnMut(f64, f64, &str, bool)) -> Result<bool> {
         let mixed = lang == "mixed";
+        if let Core::Nano(n) = &mut self.core { n.foreign = 0 }
         let terms: String = terms.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
         let prompt = if mixed { format!("{MIXED} {terms}") } else { terms };
         let (mut base, mut seen, mut slow, mut arabic, mut wait) = (0usize, 0usize, false, false, SR * 3 / 10);
-        let mut past: Vec<f32> = vec![]; // آخر جملة ثُبّتت، سياق لما بعدها
         loop {
             if cancel.load(Ordering::Relaxed) { return Ok(false) }
             let end = mic.ended(); // قبل قراءة الطول، حتى لا يفوت آخر الصوت
@@ -155,12 +155,7 @@ impl Asr {
             let t = std::time::Instant::now();
             let mut pcm = a[from..to].to_vec();
             let v = if let Core::Nano(n) = &mut self.core {
-                let skip = if fin { past.len() } else { 0 };
-                let Some(v) = (if skip > 0 { n.lines(&[&past[..], &pcm].concat(), lang, fin, skip, cancel)? } else { n.lines(&pcm, lang, fin, 0, cancel)? }) else { return Ok(false) };
-                if fin {
-                    past = pcm[pcm.len().saturating_sub(10 * SR)..].to_vec();
-                    past.resize(past.len() + SR / 5, 0.0);
-                }
+                let Some(v) = n.lines(&pcm, lang, fin, cancel)? else { return Ok(false) };
                 v
             } else {
                 if pcm.len() < SR * 11 / 10 { pcm.resize(SR * 11 / 10, 0.0) }
@@ -192,12 +187,17 @@ impl Asr {
     pub fn run(&mut self, pcm: &[f32], lang: &str, terms: &str, cancel: &Arc<AtomicBool>,
                mut on: impl FnMut(f64, f64, &str, f64)) -> Result<bool> {
         let sp = self.speech(pcm, 0.3, 1000, 400)?;
-        let wins = windows(pcm, &sp);
+        // النموذج السريع يُسقط جملًا كاملة إذا تغيّرت اللغة داخل نافذة طويلة، فتُقطع نوافذه عند الوقفات
+        let wins = if matches!(self.core, Core::Nano(_)) {
+            let sp = self.speech(pcm, 0.3, 350, 150)?;
+            windows(pcm, &sp, 12 * SR, SR * 6 / 10)
+        } else { windows(pcm, &sp, WIN, usize::MAX) };
         if cancel.load(Ordering::Relaxed) {
             return Ok(false);
         }
         let terms: String = terms.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
         let mixed = lang == "mixed";
+        if let Core::Nano(n) = &mut self.core { n.foreign = 0 }
         let prompt = if mixed { format!("{MIXED} {terms}") } else { terms };
         let prompt = prompt.trim();
         // المختلط يبدأ بالعربية (الأدق للكلام المختلط)، ويتحول إلى الكشف التلقائي إن خلا الملف من العربي
@@ -209,7 +209,7 @@ impl Asr {
                 return Ok(false);
             }
             if let Core::Nano(n) = &mut self.core {
-                let Some(v) = n.lines(&w.pcm, if mixed { "mixed" } else { lang }, true, 0, cancel)? else { return Ok(false) };
+                let Some(v) = n.lines(&w.pcm, if mixed { "mixed" } else { lang }, true, cancel)? else { return Ok(false) };
                 emit(&mut on, w, v);
                 i += 1;
                 continue;
@@ -284,13 +284,14 @@ impl Window {
 }
 
 /// يجمع مقاطع الكلام في نوافذ لا تتجاوز 28 ثانية. المقطع الأطول يُقص عند أهدأ نقطة.
-fn windows(a: &[f32], sp: &[(usize, usize)]) -> Vec<Window> {
+/// `pause`: وقفة بهذا الطول تبدأ نافذة جديدة إذا بلغت الحالية ثانيتين.
+fn windows(a: &[f32], sp: &[(usize, usize)], win: usize, pause: usize) -> Vec<Window> {
     let mut parts = vec![];
     for &(mut s, e) in sp {
-        while e - s > WIN {
-            let lo = s + WIN * 6 / 10;
+        while e - s > win {
+            let lo = s + win * 6 / 10;
             let w = SR / 5;
-            let cut = (lo..s + WIN - w).step_by(w / 4)
+            let cut = (lo..s + win - w).step_by(w / 4)
                 .min_by(|&x, &y| energy(&a[x..x + w]).total_cmp(&energy(&a[y..y + w]))).unwrap() + w / 2;
             parts.push((s, cut));
             s = cut;
@@ -299,7 +300,7 @@ fn windows(a: &[f32], sp: &[(usize, usize)]) -> Vec<Window> {
     }
     let mut out: Vec<Window> = vec![];
     for (s, e) in parts {
-        if out.last().map_or(true, |w| w.pcm.len() + e - s > WIN) {
+        if out.last().map_or(true, |w| w.pcm.len() + e - s > win || (w.pcm.len() >= 2 * SR && w.map.last().is_some_and(|m| s - (m.1 + m.2) >= pause))) {
             out.push(Window { pcm: vec![], map: vec![] });
         }
         let w = out.last_mut().unwrap();

@@ -1,6 +1,6 @@
 [package]
 name = "mufarregh-engine"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 description = "محرك التفريغ المحلي لتطبيق مفرّغ"
 

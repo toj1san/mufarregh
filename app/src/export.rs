@@ -1,5 +1,5 @@
 //! كتابة النتائج: Word وtxt وsrt، دون استبدال أي ملف إلا بإذن صريح.
-use crate::text::{clock, is_rtl, is_rtl_char, Para, Seg};
+use crate::text::{clock, flow, is_rtl, is_rtl_char, Para, Seg};
 use std::{fs, io::{self, Cursor, Write}, path::{Path, PathBuf}};
 use zip::{write::SimpleFileOptions, ZipWriter};
 
@@ -53,14 +53,13 @@ fn run(t: &str, rtl: bool, s: &Style) -> String {
     format!("<w:r><w:rPr>{color}{size}{r}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>", esc(t))
 }
 
-fn paragraph(t: &str, style: &str, s: Style, stamp: Option<&str>) -> String {
-    let rtl = is_rtl(t);
+fn paragraph(t: &str, rtl: bool, style: &str, s: Style, stamp: Option<&str>) -> String {
     let mut x = format!("<w:p><w:pPr><w:pStyle w:val=\"{style}\"/><w:bidi w:val=\"{}\"/><w:jc w:val=\"start\"/></w:pPr>", rtl as u8);
     if let Some(st) = stamp {
         x += &run(st, false, &Style { color: Some("6B7574"), half: Some(20) });
         x += &run("  ", rtl, &Style { color: None, half: None });
     }
-    if rtl { for (t, r) in runs(t) { x += &run(&t, r, &s) } } else { x += &run(t, false, &s) }
+    if rtl { for (t, r) in runs(&flow(t)) { x += &run(&t, r, &s) } } else { x += &run(t, false, &s) }
     x + "</w:p>"
 }
 
@@ -68,13 +67,14 @@ const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
 const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
 
 pub fn docx(title: &str, dur: f64, paras: &[Para], stamps: bool) -> io::Result<Vec<u8>> {
-    let mut body = paragraph(title, "Title", Style { color: None, half: None }, None);
-    body += &paragraph(&format!("مدة المقطع: {}", clock(dur)), "Normal", Style { color: Some("5B6665"), half: Some(22) }, None);
+    let all = paras.first().map_or(true, |p| p.rtl);
+    let mut body = paragraph(title, all || is_rtl(title), "Title", Style { color: None, half: None }, None);
+    body += &paragraph(&format!("مدة المقطع: {}", clock(dur)), true, "Normal", Style { color: Some("5B6665"), half: Some(22) }, None);
     for p in paras {
         let st = stamps.then(|| format!("[{}]", clock(p.start)));
-        body += &paragraph(&p.text, "Normal", Style { color: None, half: None }, st.as_deref());
+        body += &paragraph(&p.text, p.rtl, "Normal", Style { color: None, half: None }, st.as_deref());
     }
-    if paras.is_empty() { body += &paragraph("لم يُعثر على كلام في هذا المقطع.", "Normal", Style { color: None, half: None }, None) }
+    if paras.is_empty() { body += &paragraph("لم يُعثر على كلام في هذا المقطع.", true, "Normal", Style { color: None, half: None }, None) }
     let doc = format!("{HEAD}<w:document {W}><w:body>{body}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1247\" w:right=\"1304\" w:bottom=\"1247\" w:left=\"1304\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/><w:bidi/></w:sectPr></w:body></w:document>");
     let font = r#"<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>"#;
     let styles = format!("{HEAD}<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr>{font}<w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/><w:lang w:val=\"en-US\" w:bidi=\"ar-SA\"/></w:rPr></w:rPrDefault></w:docDefaults>\
@@ -97,14 +97,18 @@ pub fn docx(title: &str, dur: f64, paras: &[Para], stamps: bool) -> io::Result<V
     Ok(z.finish().map_err(io::Error::other)?.into_inner())
 }
 
+/// علامات اتجاه لا تظهر، تجعل السطر يُقرأ من اليمين في البرامج التي لا تعرف اتجاهه.
+fn from_right(t: &str) -> String { format!("\u{200f}\u{202b}{}\u{202c}", flow(t)) }
+
 pub fn txt(paras: &[Para], stamps: bool) -> String {
-    paras.iter().map(|p| if stamps { format!("[{}] {}", clock(p.start), p.text) } else { p.text.clone() }).collect::<Vec<_>>().join("\r\n\r\n") + "\r\n"
+    paras.iter().map(|p| { let t = if stamps { format!("[{}] {}", clock(p.start), p.text) } else { p.text.clone() }; if p.rtl { from_right(&t) } else { t } }).collect::<Vec<_>>().join("\r\n\r\n") + "\r\n"
 }
 
 pub fn srt(segs: &[Seg]) -> String {
+    let rtl = crate::text::all_rtl(segs);
     let ts = |x: f64| { let m = (x.max(0.0) * 1000.0).round() as u64; format!("{:02}:{:02}:{:02},{:03}", m / 3600000, m / 60000 % 60, m / 1000 % 60, m % 1000) };
     segs.iter().enumerate().map(|(i, s)| {
-        let t = if is_rtl(&s.text) { format!("\u{202b}{}\u{202c}", s.text) } else { s.text.clone() };
+        let t = if rtl { from_right(&s.text) } else { s.text.clone() };
         format!("{}\r\n{} --> {}\r\n{t}\r\n", i + 1, ts(s.start), ts(s.end.max(s.start + 0.2)))
     }).collect::<Vec<_>>().join("\r\n")
 }
@@ -149,6 +153,17 @@ mod tests {
         let l: Vec<&str> = r.iter().filter(|x| !x.1).map(|x| x.0.as_str()).collect();
         assert_eq!(l, ["25%", "1,500", "approx.", "chapter 4", "C++", "ali@test.com"]);
         assert_eq!(r.iter().map(|x| x.0.as_str()).collect::<String>(), "والسعر 25% أو 1,500 ريال (approx.). راجع chapter 4، C++ و ali@test.com.");
+    }
+    #[test]
+    fn one_direction() {
+        let s: Vec<Seg> = ["وش رايك؟", "Let me check and call you back."].iter().enumerate().map(|(i, t)| Seg { start: i as f64 * 9.0, end: i as f64 * 9.0 + 2.0, text: t.to_string() }).collect();
+        let p = crate::text::paragraphs(&s);
+        assert!(p.len() == 2 && txt(&p, false).matches('\u{202b}').count() == 2 && srt(&s).matches('\u{202b}').count() == 2);
+        assert!(!txt(&crate::text::paragraphs(&s[1..]), false).contains('\u{202b}'));
+        let mut z = zip::ZipArchive::new(Cursor::new(docx("meeting 1", 9.0, &p, true).unwrap())).unwrap();
+        let mut x = String::new();
+        io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut x).unwrap();
+        assert!(!x.contains("<w:bidi w:val=\"0\"/>"));
     }
     #[test]
     fn never_overwrites_silently() {

@@ -43,8 +43,10 @@
       </div>
     </div>
     <div class="quick" id="quick">
-      <label for="lang">لغة المقطع</label>
-      <select id="lang"></select>
+      <div class="pair">
+        <div><label for="lang">لغة المقطع</label><select id="lang"></select></div>
+        <div><label for="letters">الكلمات الإنجليزية</label><select id="letters" title="بحروفها الإنجليزية، أو بحروف عربية كما تُلفظ. لا يُترجم شيء في الحالتين."><option value="own">تُكتب email</option><option value="arabic">تُكتب إيميل</option></select></div>
+      </div>
       <label for="terms">أسماء ومصطلحات متوقعة <span class="muted" id="termsHint"></span></label>
       <input id="terms" maxlength="300" placeholder="مثل: سابك، رهف، GitHub" autocomplete="off" spellcheck="false">
       <p class="muted dest" id="dest"></p>

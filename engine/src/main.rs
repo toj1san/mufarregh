@@ -4,6 +4,7 @@ mod asr;
 mod audio;
 mod mic;
 mod nano;
+mod spell;
 #[cfg(windows)]
 mod mf;
 
@@ -15,9 +16,9 @@ use std::{io::{BufRead, Write}, path::Path, sync::{atomic::{AtomicBool, Ordering
 #[serde(tag = "cmd", rename_all = "lowercase")]
 enum Cmd {
     Load { model: String, vad: String, #[serde(default)] gpu: bool, #[serde(default)] threads: i32, #[serde(default)] fast: bool },
-    Job { id: u64, path: String, lang: String, #[serde(default)] terms: String },
+    Job { id: u64, path: String, lang: String, #[serde(default)] terms: String, #[serde(default)] spell: bool },
     /// تسجيل مباشر من الميكروفون إلى الملف `path`، ينهيه Stop
-    Live { id: u64, path: String, lang: String, #[serde(default)] terms: String },
+    Live { id: u64, path: String, lang: String, #[serde(default)] terms: String, #[serde(default)] spell: bool },
     Stop,
     Cancel,
 }
@@ -81,7 +82,7 @@ fn main() {
                     Err(e) => { eprintln!("load: {e:?}"); emit(json!({"ev":"fatal","msg":"تعذّر تشغيل النموذج. قد يكون ملفه ناقصًا أو أن الذاكرة لا تكفي. جرّب نموذجًا أخف من الإعدادات."})) }
                 }
             }
-            Cmd::Job { id, path, lang, terms } => {
+            Cmd::Job { id, path, lang, terms, spell } => {
                 let Some(a) = asr.as_mut() else { emit(json!({"ev":"error","id":id,"msg":"النموذج غير جاهز."})); continue };
                 emit(json!({"ev":"decoding","id":id}));
                 let au = match audio::decode(Path::new(&path)) {
@@ -90,13 +91,13 @@ fn main() {
                 };
                 emit(json!({"ev":"started","id":id,"duration":au.pcm.len() as f64 / audio::SR as f64,"warn":au.warn}));
                 let t = Instant::now();
-                match a.run(&au.pcm, &lang, &terms, &cancel, |s, e, t, d| emit(json!({"ev":"segment","id":id,"start":s,"end":e,"text":t,"done":d}))) {
+                match a.run(&au.pcm, &lang, &terms, &cancel, |s, e, t, d| emit(json!({"ev":"segment","id":id,"start":s,"end":e,"text":spell::arabic(t, spell),"done":d}))) {
                     Ok(true) => emit(json!({"ev":"done","id":id,"took":t.elapsed().as_secs_f64()})),
                     Ok(false) => emit(json!({"ev":"cancelled","id":id})),
                     Err(e) => { eprintln!("run: {e:?}"); emit(json!({"ev":"failed","id":id,"msg":"توقف التفريغ بسبب خطأ في المحرك."})) }
                 }
             }
-            Cmd::Live { id, path, lang, terms } => {
+            Cmd::Live { id, path, lang, terms, spell } => {
                 let Some(a) = asr.as_mut() else { emit(json!({"ev":"error","id":id,"msg":"النموذج غير جاهز."})); continue };
                 if let Err(e) = a.warm(&cancel) { eprintln!("warm: {e:?}"); emit(json!({"ev":"failed","id":id,"msg":"تعذّر تشغيل النموذج."})); continue }
                 if cancel.load(Ordering::Relaxed) { emit(json!({"ev":"cancelled","id":id})); continue }
@@ -106,7 +107,7 @@ fn main() {
                     Err(m) => { emit(json!({"ev":"error","id":id,"msg":m})); continue }
                 };
                 emit(json!({"ev":"mic","id":id,"name":name}));
-                let r = a.live(&mic, &lang, &terms, &cancel, |s, e, t, fin| emit(json!({"ev":if fin {"segment"} else {"partial"},"id":id,"start":s,"end":e,"text":t,"done":e})));
+                let r = a.live(&mic, &lang, &terms, &cancel, |s, e, t, fin| emit(json!({"ev":if fin {"segment"} else {"partial"},"id":id,"start":s,"end":e,"text":spell::arabic(t, spell),"done":e})));
                 stop.store(true, Ordering::Relaxed); // عند الخطأ أيضًا، ليُغلق الميكروفون والملف
                 mic.join();
                 match r {

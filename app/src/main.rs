@@ -22,12 +22,14 @@ struct Settings {
     open_folder: bool, awake: bool, updates: String,
     /// عُرض اقتراح النموذج السريع على جهاز بلا كرت مناسب
     hint: bool,
+    /// الكلمات الإنجليزية: own بحروفها، arabic بحروف عربية حسب لفظها
+    letters: String,
 }
 impl Default for Settings {
     fn default() -> Self {
         Settings { theme: "auto".into(), font: 18, lang: "mixed".into(), terms: String::new(), formats: vec!["docx".into()], stamps: false, folder: String::new(),
             conflict: "ask".into(), model: String::new(), model_path: String::new(), accel: "auto".into(), quality: "auto".into(), threads: 0,
-            open_folder: false, awake: true, updates: "auto".into(), hint: false }
+            open_folder: false, awake: true, updates: "auto".into(), hint: false, letters: "own".into() }
     }
 }
 
@@ -54,6 +56,7 @@ impl App {
         let cfg = Config { model, gpu: s.accel != "cpu", fast: match s.quality.as_str() { "fast" => Some(true), "best" => Some(false), _ => None }, threads: s.threads };
         job["lang"] = json!(s.lang);
         job["terms"] = json!(s.terms);
+        job["spell"] = json!(s.letters == "arabic" && matches!(s.lang.as_str(), "mixed" | "ar"));
         self.eng.submit(cfg, job)
     }
 }

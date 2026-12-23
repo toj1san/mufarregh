@@ -45,7 +45,7 @@ function look() {
 let saveT = Promise.resolve();
 function set(o) { Object.assign(S, o); look(); fill(); saveT = saveT.then(() => invoke('save_settings', { settings: S })).then(r => { B.modelReady = r.modelReady; sync(); }).catch(fail); return saveT; }
 function fill() {
-  $('#lang').value = S.lang; if (document.activeElement !== $('#terms')) $('#terms').value = S.terms;
+  $('#lang').value = S.lang; $('#letters').value = S.letters; if (document.activeElement !== $('#terms')) $('#terms').value = S.terms;
   for (const n of ['theme', 'quality', 'accel', 'updates']) $$(`input[name=${n}]`).forEach(i => i.checked = i.value === S[n]);
   $$('input[name=fmt]').forEach(i => i.checked = S.formats.includes(i.value));
   for (const n of ['stamps', 'awake', 'open_folder']) $('#' + n).checked = S[n];
@@ -140,7 +140,11 @@ const status = (j, s, t) => { j.state = s; j.status = t; row(j); };
 
 /* ---------- المحرر ---------- */
 const ed = $('#editor');
-const readEd = () => [...ed.childNodes].map(n => (n.innerText ?? n.textContent).replace(/\u00a0/g, ' ')).join('\n');
+const RTL = ['mixed', 'ar', 'fa', 'ur'];
+/** علامات اتجاه لا تظهر: تُبقي رمز «C++» و«.NET» في مكانه، وتفصل الجملة العربية المنتهية بكلمة إنجليزية عن الإنجليزية بعدها. */
+const pin = t => t.replace(/[^.!?؟…]*[.!?؟…]+(?=\s)/g, s => /[ء-ي]/.test(s) ? s + '\u200f' : s).replace(/([A-Za-z])([+#]+)/g, '$1$2\u200e').replace(/(^|\s)\.(?=[A-Za-z])/g, '$1\u200e.');
+const plain = n => (n.innerText ?? n.textContent).replace(/\u00a0/g, ' ').replace(/[\u200e\u200f]/g, '');
+const readEd = () => [...ed.childNodes].map(plain).join('\n');
 function stash() { if (cur && cur !== run && ed.dataset.touched) { cur.text = readEd(); cur.dirty = true; } delete ed.dataset.touched; }
 async function render(j, live) {
   const part = live && j.part, ps = j ? await invoke('layout', { segs: part ? [...j.segs, part] : j.segs, text: j.text }) : [];
@@ -150,7 +154,7 @@ async function render(j, live) {
   const same = (n, p) => n && n._t === p.text && n._s === p.start && n._d === dim(p);
   let i = 0; if (live) while (same(ed.childNodes[i], ps[i] ?? {})) i++;
   while (ed.childNodes.length > i) ed.lastChild.remove();
-  for (const p of ps.slice(i)) { const n = el('p', { dir: p.rtl ? 'rtl' : 'ltr', textContent: p.text }); n._t = p.text; n._s = p.start; n._d = dim(p); if (n._d) n.replaceChildren(p.text.slice(0, -n._d), el('span', { className: 'partial', textContent: part.text })); if (S.stamps) n.dataset.t = clock(p.start); ed.append(n); }
+  for (const p of ps.slice(i)) { const n = el('p', { dir: p.rtl || (live && j === run && RTL.includes(S.lang)) ? 'rtl' : 'ltr', textContent: pin(p.text) }); n._t = p.text; n._s = p.start; n._d = dim(p); if (n._d) n.replaceChildren(pin(p.text.slice(0, -n._d)), el('span', { className: 'partial', textContent: pin(part.text) })); if (S.stamps) n.dataset.t = clock(p.start); ed.append(n); }
   if (!live) ed.scrollTop = 0; else if (low) ed.scrollTop = ed.scrollHeight;
 }
 async function select(j) { stash(); cur = j; jobs.forEach(row); await render(j); sync(); }
@@ -161,7 +165,7 @@ ed.addEventListener('drop', e => e.preventDefault());
 function sync() {
   const j = cur, busy = !!run, can = j && j.segs.length && j !== run;
   $('#go').textContent = run?.live && run.on && !run.end ? 'إيقاف التسجيل' : busy ? 'إلغاء' : 'تحويل'; $('#rec').hidden = busy; $('#go').disabled = busy ? cancelling : !jobs.length; $('#go').classList.toggle('stop', busy);
-  $('#lang').disabled = busy; $('#terms').disabled = busy || (S.model === 'nano' && B.nanoLangs.includes(S.lang));
+  $('#lang').disabled = busy; $('#letters').disabled = busy || !['mixed', 'ar'].includes(S.lang); $('#terms').disabled = busy || (S.model === 'nano' && B.nanoLangs.includes(S.lang));
   ed.contentEditable = !!can; $('#copyBtn').disabled = !(j && j.segs.length); $('#saveBtn').disabled = !can; $('#openBtn').disabled = !j;
   $('#saveBtn').textContent = j?.dirty || ed.dataset.touched ? 'حفظ التعديلات' : 'حفظ';
   $('#docTitle bdi').textContent = j ? nice(j.name) : 'النص';
@@ -286,7 +290,14 @@ async function save() {
   }
   const err = await write(j, over); if (err) fail(err); else { if (j.state === 'error') status(j, 'done', 'تم الحفظ'); flash('تم الحفظ'); } sync();
 }
-async function copy() { const t = [...ed.children].map(p => (p.dataset.t ? `[${p.dataset.t}] ` : '') + p.innerText.trim()).filter(Boolean).join('\n\n'); await navigator.clipboard.writeText(t); flash('نُسخ النص'); }
+/** يُنسخ مع اتجاهه: Word والبريد يقرآن dir، وبرامج المحادثة تأخذ الاتجاه من أول حرف، فتسبقه علامة لا تظهر. */
+async function copy() {
+  const ps = [...ed.children].map(p => ({ rtl: p.dir !== 'ltr', t: (p.dataset.t ? `[${p.dataset.t}] ` : '') + plain(p).trim() })).filter(p => p.t);
+  const text = ps.map(p => (p.rtl ? '\u200f' : '') + p.t).join('\n\n'), html = ps.map(p => el('p', { dir: p.rtl ? 'rtl' : 'ltr', textContent: pin(p.t) }).outerHTML).join('');
+  const blob = (type, s) => new Blob([s], { type });
+  try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob('text/plain', text), 'text/html': blob('text/html', html) })]); } catch { await navigator.clipboard.writeText(text); }
+  flash('نُسخ النص');
+}
 const welcome = () => { drawModels(); $('#welcome').showModal(); };
 
 /* ---------- التحديث ---------- */
@@ -331,13 +342,13 @@ async function applyUpdate() {
   for (const n of ['awake', 'open_folder']) $('#' + n).onchange = e => set({ [n]: e.target.checked });
   $('#stamps').onchange = async e => { stash(); await set({ stamps: e.target.checked }); render(cur); };
   $('#font').oninput = e => { S.font = +e.target.value; look(); $('#fontOut').textContent = S.font; }; $('#font').onchange = () => set({});
-  $('#lang').onchange = e => set({ lang: e.target.value }); $('#terms').onchange = e => set({ terms: e.target.value });
+  $('#lang').onchange = async e => { await set({ lang: e.target.value }); sync(); }; $('#letters').onchange = e => set({ letters: e.target.value }); $('#terms').onchange = e => set({ terms: e.target.value });
   $('#threads').onchange = e => set({ threads: +e.target.value }); $('#conflict').onchange = e => set({ conflict: e.target.value });
   $('#folderPick').onclick = async () => { const d = await dialog.open({ directory: true, title: 'اختر مجلد الحفظ' }); if (d) set({ folder: d }); };
   $('#folderReset').onclick = () => set({ folder: '' });
   $('#customModel').onclick = $('#wCustom').onclick = pickModel;
   $('#dataBtn').onclick = () => invoke('reveal', { path: B.dataDir }).catch(fail);
-  $('#resetBtn').onclick = async () => { if (await ask('إعادة الإعدادات الأصلية', 'ستعود كل الإعدادات إلى حالتها الأولى. النماذج ونتائجك السابقة تبقى كما هي.', [], [['إعادة الإعدادات', true], ['رجوع', false]])) set({ theme: 'auto', font: 18, lang: 'mixed', terms: '', formats: ['docx'], stamps: false, folder: '', conflict: 'ask', accel: 'auto', quality: 'auto', updates: 'auto', threads: 0, open_folder: false, awake: true }); };
+  $('#resetBtn').onclick = async () => { if (await ask('إعادة الإعدادات الأصلية', 'ستعود كل الإعدادات إلى حالتها الأولى. النماذج ونتائجك السابقة تبقى كما هي.', [], [['إعادة الإعدادات', true], ['رجوع', false]])) set({ theme: 'auto', font: 18, lang: 'mixed', letters: 'own', terms: '', formats: ['docx'], stamps: false, folder: '', conflict: 'ask', accel: 'auto', quality: 'auto', updates: 'auto', threads: 0, open_folder: false, awake: true }); };
   $('#updNow').onclick = applyUpdate; $('#updLater').onclick = () => { updOff = true; clearInterval(updT); $('#update').hidden = true; }; $('#updCheck').onclick = () => checkUpdate(true);
   $('#pickBtn').onclick = $('#addBtn').onclick = browse;
   $('#clearBtn').onclick = async () => { for (const j of jobs.filter(x => x.state === 'done')) await drop(j); };
