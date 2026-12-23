@@ -8,7 +8,7 @@
 
 ## التحميل والتثبيت
 
-1. حمّل المثبّت: **[Mufarregh-Setup.exe](https://github.com/toj1san/mufarregh/releases/latest/download/Mufarregh-Setup.exe)** (نحو 17 ميجابايت).
+1. حمّل المثبّت: **[Mufarregh-Setup.exe](https://github.com/toj1san/mufarregh/releases/latest/download/Mufarregh-Setup.exe)** (نحو 16 ميجابايت).
 2. افتحه واضغط «التالي» حتى النهاية. لا يحتاج إلى صلاحية مدير ولا إلى أي برنامج آخر.
 3. عند أول تشغيل اختر نموذج التفريغ واضغط «تحميل». يحدث هذا مرة واحدة، وبعدها يعمل التطبيق بلا إنترنت.
 
