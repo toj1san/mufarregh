@@ -20,12 +20,14 @@ struct Settings {
     theme: String, font: u32, lang: String, terms: String, formats: Vec<String>, stamps: bool, folder: String,
     conflict: String, model: String, model_path: String, accel: String, quality: String, threads: i32,
     open_folder: bool, awake: bool, updates: String,
+    /// عُرض اقتراح النموذج السريع على جهاز بلا كرت مناسب
+    hint: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
         Settings { theme: "auto".into(), font: 18, lang: "mixed".into(), terms: String::new(), formats: vec!["docx".into()], stamps: false, folder: String::new(),
             conflict: "ask".into(), model: String::new(), model_path: String::new(), accel: "auto".into(), quality: "auto".into(), threads: 0,
-            open_folder: false, awake: true, updates: "auto".into() }
+            open_folder: false, awake: true, updates: "auto".into(), hint: false }
     }
 }
 
@@ -36,7 +38,23 @@ impl App {
     fn model(&self) -> Option<PathBuf> {
         let s = self.set.lock().unwrap();
         if s.model == "custom" { let p = PathBuf::from(&s.model_path); return models::valid_file(&p).then_some(p) }
-        models::by_id(&s.model).filter(|m| m.ready(&self.models())).map(|m| m.path(&self.models()))
+        self.ready(&s.model)
+    }
+    fn ready(&self, id: &str) -> Option<PathBuf> { models::by_id(id).filter(|m| m.ready(&self.models())).map(|m| m.path(&self.models())) }
+    /// النموذج السريع لا يعرف كل اللغات، وWhisper على المعالج أبطأ من أن يكتب أثناء الكلام: يُختار المناسب مما هو موجود.
+    fn submit(&self, live: bool, mut job: Value) -> Result<(), String> {
+        let mut model = self.model().ok_or("النموذج غير موجود. حمّله من الإعدادات.")?;
+        let s = self.set.lock().unwrap().clone();
+        let known = models::NANO_LANGS.contains(&s.lang.as_str());
+        if s.model == "nano" && !known {
+            model = self.ready("large").or(self.ready("turbo")).ok_or("النموذج السريع لا يدعم هذه اللغة. حمّل النموذج الدقيق أو المتوسط من الإعدادات.")?;
+        } else if live && known && (s.accel == "cpu" || !strong(self.eng.has_gpu_build())) {
+            if let Some(m) = self.ready("nano") { model = m }
+        }
+        let cfg = Config { model, gpu: s.accel != "cpu", fast: match s.quality.as_str() { "fast" => Some(true), "best" => Some(false), _ => None }, threads: s.threads };
+        job["lang"] = json!(s.lang);
+        job["terms"] = json!(s.terms);
+        self.eng.submit(cfg, job)
     }
 }
 
@@ -44,7 +62,7 @@ impl App {
 fn boot(a: State<App>) -> Value {
     json!({ "settings": *a.set.lock().unwrap(), "models": models::list(&a.models()), "modelReady": a.model().is_some(), "exts": EXTS,
         "version": env!("CARGO_PKG_VERSION"), "gpuBuild": a.eng.has_gpu_build(), "cores": std::thread::available_parallelism().map_or(4, |n| n.get()),
-        "ram": ram_gb(), "dataDir": a.dir, "args": std::mem::take(&mut *a.args.lock().unwrap()) })
+        "ram": ram_gb(), "strong": strong(a.eng.has_gpu_build()), "nanoLangs": models::NANO_LANGS, "dataDir": a.dir, "args": std::mem::take(&mut *a.args.lock().unwrap()) })
 }
 
 #[tauri::command]
@@ -74,11 +92,23 @@ fn expand(paths: Vec<String>) -> Value {
 
 #[tauri::command]
 fn transcribe(a: State<App>, id: u64, path: String) -> Result<(), String> {
-    let model = a.model().ok_or("النموذج غير موجود. حمّله من الإعدادات.")?;
-    let s = a.set.lock().unwrap().clone();
-    let cfg = Config { model, gpu: s.accel != "cpu", fast: match s.quality.as_str() { "fast" => Some(true), "best" => Some(false), _ => None }, threads: s.threads };
-    a.eng.submit(cfg, json!({ "cmd": "job", "id": id, "path": path, "lang": s.lang, "terms": s.terms }))
+    a.submit(false, json!({ "cmd": "job", "id": id, "path": path }))
 }
+
+/// مكان التسجيل القادم: مجلد الحفظ المختار، أو مجلد باسم التطبيق في المستندات.
+#[tauri::command]
+fn new_recording(app: AppHandle, a: State<App>) -> Result<Value, String> {
+    let f = a.set.lock().unwrap().folder.clone();
+    let dir = if f.is_empty() { app.path().document_dir().map_err(|_| "تعذّر الوصول إلى مجلد المستندات. اختر مجلد حفظ من الإعدادات.")?.join("Mufarregh") } else { PathBuf::from(f) };
+    fs::create_dir_all(&dir).map_err(|_| "تعذّر فتح مجلد الحفظ. اختر مجلدًا آخر من الإعدادات.")?;
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let name = format!("تسجيل {}-{:02}-{:02} {:02}.{:02}.{:02}.wav", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    Ok(json!({ "path": dir.join(&name), "name": name }))
+}
+#[tauri::command]
+fn record(a: State<App>, id: u64, path: String) -> Result<(), String> { a.submit(true, json!({ "cmd": "live", "id": id, "path": path })) }
+#[tauri::command]
+fn finish(a: State<App>) { a.eng.finish() }
 #[tauri::command]
 fn cancel(a: State<App>) { a.eng.cancel() }
 
@@ -178,6 +208,17 @@ fn ram_gb() -> u64 {
     unsafe { GlobalMemoryStatusEx(&mut m) }.map_or(8, |_| (m.ullTotalPhys as f64 / 1_073_741_824.0).round() as u64)
 }
 
+/// كرت شاشة مستقل بذاكرة تكفي النموذج الدقيق؟ الكروت المدمجة في أغلب اللابتوبات لا تكفي.
+fn strong(gpu_build: bool) -> bool {
+    use windows::Win32::Graphics::Dxgi::*;
+    static VRAM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let v = *VRAM.get_or_init(|| unsafe {
+        let Ok(f) = CreateDXGIFactory1::<IDXGIFactory1>() else { return 0 };
+        (0..).map_while(|i| f.EnumAdapters1(i).ok()).filter_map(|a| a.GetDesc1().ok()).map(|d| d.DedicatedVideoMemory).max().unwrap_or(0)
+    });
+    gpu_build && v >= 3_500_000_000 && std::env::var_os("MUFARREGH_WEAK").is_none()
+}
+
 fn files_from(args: impl Iterator<Item = String>) -> Vec<String> { args.skip(1).filter(|a| Path::new(a).exists()).collect() }
 
 fn main() {
@@ -202,7 +243,7 @@ fn main() {
             app.manage(App { eng: Engine::new(app.handle().clone(), res, log), dir, set: Mutex::new(set), stop_dl: Default::default(), dl: Default::default(), upd: Default::default(), args: Mutex::new(files_from(std::env::args())) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![boot, save_settings, expand, transcribe, cancel, layout, existing, save, reveal, check_model_file, list_models, stop_download, delete_model, download_model, awake, quit, update::check_update, update::install_update])
+        .invoke_handler(tauri::generate_handler![boot, save_settings, expand, transcribe, new_recording, record, finish, cancel, layout, existing, save, reveal, check_model_file, list_models, stop_download, delete_model, download_model, awake, quit, update::check_update, update::install_update])
         .run(tauri::generate_context!())
         .expect("تعذّر تشغيل التطبيق");
 }

@@ -2,6 +2,8 @@
 //! انفصالها عن الواجهة يعني أن أي انهيار في تعريف كرت الشاشة لا يغلق التطبيق.
 mod asr;
 mod audio;
+mod mic;
+mod nano;
 #[cfg(windows)]
 mod mf;
 
@@ -14,6 +16,9 @@ use std::{io::{BufRead, Write}, path::Path, sync::{atomic::{AtomicBool, Ordering
 enum Cmd {
     Load { model: String, vad: String, #[serde(default)] gpu: bool, #[serde(default)] threads: i32, #[serde(default)] fast: bool },
     Job { id: u64, path: String, lang: String, #[serde(default)] terms: String },
+    /// تسجيل مباشر من الميكروفون إلى الملف `path`، ينهيه Stop
+    Live { id: u64, path: String, lang: String, #[serde(default)] terms: String },
+    Stop,
     Cancel,
 }
 
@@ -40,14 +45,16 @@ fn main() {
     full_speed();
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<Cmd>();
-    let c = cancel.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (c, st) = (cancel.clone(), stop.clone());
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
             match serde_json::from_str::<Cmd>(line.trim_start_matches('\u{feff}')) {
-                Ok(Cmd::Cancel) => c.store(true, Ordering::Relaxed),
+                Ok(Cmd::Cancel) => { c.store(true, Ordering::Relaxed); st.store(true, Ordering::Relaxed) }
+                Ok(Cmd::Stop) => st.store(true, Ordering::Relaxed),
                 Ok(m) => {
-                    if matches!(m, Cmd::Job { .. }) { c.store(false, Ordering::Relaxed) }
+                    if matches!(m, Cmd::Job { .. } | Cmd::Live { .. }) { c.store(false, Ordering::Relaxed); st.store(false, Ordering::Relaxed) }
                     if tx.send(m).is_err() { break }
                 }
                 Err(e) => eprintln!("أمر غير مفهوم: {e}"),
@@ -89,7 +96,26 @@ fn main() {
                     Err(e) => { eprintln!("run: {e:?}"); emit(json!({"ev":"failed","id":id,"msg":"توقف التفريغ بسبب خطأ في المحرك."})) }
                 }
             }
-            Cmd::Cancel => {}
+            Cmd::Live { id, path, lang, terms } => {
+                let Some(a) = asr.as_mut() else { emit(json!({"ev":"error","id":id,"msg":"النموذج غير جاهز."})); continue };
+                if let Err(e) = a.warm(&cancel) { eprintln!("warm: {e:?}"); emit(json!({"ev":"failed","id":id,"msg":"تعذّر تشغيل النموذج."})); continue }
+                if cancel.load(Ordering::Relaxed) { emit(json!({"ev":"cancelled","id":id})); continue }
+                let tick = move |t: f64, l: f32| emit(json!({"ev":"level","id":id,"t":t,"level":l}));
+                let (mut mic, name) = match mic::Mic::start(path.into(), stop.clone(), tick) {
+                    Ok(x) => x,
+                    Err(m) => { emit(json!({"ev":"error","id":id,"msg":m})); continue }
+                };
+                emit(json!({"ev":"mic","id":id,"name":name}));
+                let r = a.live(&mic, &lang, &terms, &cancel, |s, e, t, fin| emit(json!({"ev":if fin {"segment"} else {"partial"},"id":id,"start":s,"end":e,"text":t,"done":e})));
+                stop.store(true, Ordering::Relaxed); // عند الخطأ أيضًا، ليُغلق الميكروفون والملف
+                mic.join();
+                match r {
+                    Ok(true) => emit(json!({"ev":"done","id":id,"duration":mic.len() as f64 / audio::SR as f64,"warn":mic.warn()})),
+                    Ok(false) => emit(json!({"ev":"cancelled","id":id})),
+                    Err(e) => { eprintln!("live: {e:?}"); emit(json!({"ev":"failed","id":id,"msg":"توقفت الكتابة بسبب خطأ في المحرك."})) }
+                }
+            }
+            Cmd::Stop | Cmd::Cancel => {}
         }
     }
 }

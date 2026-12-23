@@ -3,12 +3,16 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{fs::{self, File}, io::{Read, Seek, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 
-pub struct Model { pub id: &'static str, pub file: &'static str, pub size: u64, pub sha: &'static str }
+pub struct Model { pub id: &'static str, base: &'static str, pub file: &'static str, pub size: u64, pub sha: &'static str }
 
-const BASE: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
-pub const MODELS: [Model; 2] = [
-    Model { id: "turbo", file: "ggml-large-v3-turbo-q5_0.bin", size: 574041195, sha: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2" },
-    Model { id: "large", file: "ggml-large-v3-q5_0.bin", size: 1081140203, sha: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1" },
+const WHISPER: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
+const NANO: &str = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/";
+/// لغات النموذج السريع. ما عداها يحتاج أحد نموذجي Whisper.
+pub const NANO_LANGS: [&str; 15] = ["mixed", "ar", "en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi"];
+pub const MODELS: [Model; 3] = [
+    Model { id: "nano", base: NANO, file: "cohere-transcribe-2.0-nano-Q8_0.gguf", size: 527797280, sha: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89" },
+    Model { id: "turbo", base: WHISPER, file: "ggml-large-v3-turbo-q5_0.bin", size: 574041195, sha: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2" },
+    Model { id: "large", base: WHISPER, file: "ggml-large-v3-q5_0.bin", size: 1081140203, sha: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1" },
 ];
 
 pub fn by_id(id: &str) -> Option<&'static Model> { MODELS.iter().find(|m| m.id == id) }
@@ -56,7 +60,7 @@ pub fn download(m: &Model, dir: &Path, stop: &AtomicBool, mut progress: impl FnM
     if free_space(dir) < m.size - have + 200_000_000 {
         return Err(format!("المساحة الحرة لا تكفي. يلزم نحو {:.1} جيجابايت.", (m.size - have) as f64 / 1e9 + 0.2));
     }
-    let base = std::env::var("MUFARREGH_MODEL_URL").unwrap_or_else(|_| BASE.into());
+    let base = std::env::var("MUFARREGH_MODEL_URL").unwrap_or_else(|_| m.base.into());
     let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
     let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(tls).timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(30))).build().into();

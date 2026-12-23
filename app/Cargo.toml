@@ -1,6 +1,6 @@
 [package]
 name = "mufarregh"
-version = "2.1.1"
+version = "2.2.0"
 edition = "2021"
 description = "مفرّغ: تحويل الصوت والفيديو إلى نص على جهازك"
 
@@ -20,7 +20,7 @@ sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
+windows = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemInformation", "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
 
 [dev-dependencies]
 tempfile = "3"

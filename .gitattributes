@@ -4,3 +4,4 @@
 *.ttf binary
 *.ggml binary
 *.bmp binary
+engine/nano/changes.patch text eol=lf

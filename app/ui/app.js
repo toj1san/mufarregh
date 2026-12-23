@@ -3,8 +3,9 @@ const { core: { invoke }, event: { listen }, window: tw, dialog } = window.__TAU
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const LANGS = [['mixed', 'مختلط / تلقائي'], ['ar', 'العربية'], ['en', 'الإنجليزية'], ['fr', 'الفرنسية'], ['es', 'الإسبانية'], ['de', 'الألمانية'], ['tr', 'التركية'], ['ur', 'الأردية'], ['hi', 'الهندية'], ['fa', 'الفارسية'], ['id', 'الإندونيسية'], ['bn', 'البنغالية'], ['tl', 'الفلبينية'], ['ru', 'الروسية'], ['zh', 'الصينية'], ['ja', 'اليابانية'], ['ko', 'الكورية'], ['it', 'الإيطالية'], ['pt', 'البرتغالية']];
 const MODEL_TEXT = {
-  large: ['النموذج الدقيق', 'أفضل دقة للكلام المختلط. مناسب لجهاز فيه كرت شاشة أو معالج قوي.'],
-  turbo: ['النموذج الخفيف', 'أسرع وأصغر، وأنسب للابتوبات. دقته أقل من النموذج الدقيق.'],
+  nano: ['النموذج السريع', 'الأنسب للابتوبات والأجهزة بلا كرت شاشة، ويكتب أثناء التسجيل. دقته أقل، وقد يكتب كلمات أجنبية بحروف عربية. يدعم العربية والإنجليزية و12 لغة أخرى.'],
+  large: ['النموذج الدقيق', 'أفضل دقة للكلام المختلط. يحتاج كرت شاشة ليكون سريعًا.'],
+  turbo: ['النموذج المتوسط', 'أصغر من الدقيق وأسرع منه، لكنه بطيء على جهاز بلا كرت شاشة.'],
 };
 let S, B, jobs = [], cur = null, run = null, queue = [], nextId = 1, dl = {}, cancelling = false;
 
@@ -13,7 +14,7 @@ const el = (t, p = {}, ...c) => { const e = Object.assign(document.createElement
 const clock = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), p = n => String(n).padStart(2, '0'); return (h ? h + ':' + p(m) : p(m)) + ':' + p(s % 60); };
 const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' جيجابايت' : Math.round(n / 1e6) + ' ميجابايت';
 /** الامتداد وما يلاصقه يبقى من اليسار لليمين داخل الأسماء العربية */
-const nice = n => n.replace(/[A-Za-z0-9(][A-Za-z0-9._()\-]*\.[A-Za-z0-9]+$/, '\u2066$&\u2069');
+const nice = n => n.replace(/[A-Za-z0-9(][A-Za-z0-9._()\-]*( \d[A-Za-z0-9._()\-]*)*\.[A-Za-z0-9]+$/, '\u2066$&\u2069');
 const mins = n => n === 2 ? 'دقيقتين' : n <= 10 ? n + ' دقائق' : n + ' دقيقة';
 let flashT; const flash = t => { $('#flash').textContent = t; clearTimeout(flashT); flashT = setTimeout(() => $('#flash').textContent = '', 6000); };
 function notice(t) { $('#notice').textContent = t || ''; $('#notice').hidden = !t; }
@@ -52,7 +53,8 @@ function fill() {
   const names = { docx: 'Word', txt: 'txt', srt: 'srt' }, f = S.formats.map(x => names[x]).join(' و');
   $('#dest').replaceChildren(`يُحفظ ${f} `, ...(S.folder ? ['في ', el('bdi', { textContent: S.folder })] : ['بجانب المقطع']));
   $('#dest').title = S.folder;
-  $('#folderNow').replaceChildren(S.folder ? el('bdi', { textContent: S.folder }) : 'بجانب المقطع الأصلي، وبنفس اسمه');
+  $('#folderNow').replaceChildren(S.folder ? el('bdi', { textContent: S.folder }) : 'بجانب المقطع الأصلي، وبنفس اسمه. أما التسجيل المباشر ففي مجلد \u2068Mufarregh\u2069 داخل المستندات');
+  const fast = S.model === 'nano' && B.nanoLangs.includes(S.lang); $('#termsHint').textContent = fast ? '(لا يستخدمها النموذج السريع)' : '(اختياري، يحسّن الدقة)';
   $('#folderReset').hidden = !S.folder; $('#accelField').hidden = !B.gpuBuild;
 }
 function tab(n) { $$('[data-tab]').forEach(b => { b.setAttribute('aria-selected', b.dataset.tab === n); b.tabIndex = b.dataset.tab === n ? 0 : -1; }); $$('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== n); }
@@ -60,7 +62,7 @@ function openSettings(t = 'look') { tab(t); drawModels(); if (!$('#settings').op
 
 /* ---------- النماذج ---------- */
 function drawModels() {
-  const weak = B.ram < 12 || B.cores < 8, rec = weak ? 'turbo' : 'large';
+  const rec = B.strong && S.accel !== 'cpu' ? 'large' : 'nano';
   const rows = () => [...B.models].sort(a => a.id === rec ? -1 : 1).map(m => {
     const [name, desc] = MODEL_TEXT[m.id], d = dl[m.id], on = S.model === m.id && m.ready, acts = el('div', { className: 'acts' });
     if (d?.on) acts.append(el('button', { textContent: 'إيقاف', onclick: () => invoke('stop_download') }));
@@ -130,7 +132,7 @@ function row(j) {
   })();
   const { li } = j; li.dataset.s = j.state; li.tabIndex = cur === j || (!cur && jobs[0] === j) ? 0 : -1; li.setAttribute('aria-selected', cur === j);
   li.querySelector('.st').textContent = j.status; li.querySelector('.rm').hidden = j === run;
-  const b = li.querySelector('.bar'); b.hidden = j.state !== 'running'; b.classList.toggle('wait', j.pct == null); b.firstChild.style.width = j.pct == null ? '' : j.pct + '%';
+  const b = li.querySelector('.bar'); b.hidden = j.state !== 'running'; b.classList.toggle('wait', j.pct == null); b.classList.toggle('level', !!j.live); b.firstChild.style.width = j.pct == null ? '' : j.pct + '%';
   return li;
 }
 function draw() { const l = $('#list'), want = jobs.map(row); if (want.length !== l.children.length || want.some((x, i) => l.children[i] !== x)) l.replaceChildren(...want); $('#files').classList.toggle('empty', !jobs.length); sync(); }
@@ -141,13 +143,14 @@ const ed = $('#editor');
 const readEd = () => [...ed.childNodes].map(n => (n.innerText ?? n.textContent).replace(/\u00a0/g, ' ')).join('\n');
 function stash() { if (cur && cur !== run && ed.dataset.touched) { cur.text = readEd(); cur.dirty = true; } delete ed.dataset.touched; }
 async function render(j, live) {
-  const ps = j ? await invoke('layout', { segs: j.segs, text: j.text }) : [];
+  const part = live && j.part, ps = j ? await invoke('layout', { segs: part ? [...j.segs, part] : j.segs, text: j.text }) : [];
   if (j !== cur) return;
   const low = ed.scrollHeight - ed.scrollTop - ed.clientHeight < 60;
-  const same = (n, p) => n && n._t === p.text && n._s === p.start;
+  const dim = p => part && p === ps.at(-1) && p.text.endsWith(part.text) ? part.text.length : 0; // المؤقت باهت حتى يُثبَّت
+  const same = (n, p) => n && n._t === p.text && n._s === p.start && n._d === dim(p);
   let i = 0; if (live) while (same(ed.childNodes[i], ps[i] ?? {})) i++;
   while (ed.childNodes.length > i) ed.lastChild.remove();
-  for (const p of ps.slice(i)) { const n = el('p', { dir: p.rtl ? 'rtl' : 'ltr', textContent: p.text }); n._t = p.text; n._s = p.start; if (S.stamps) n.dataset.t = clock(p.start); ed.append(n); }
+  for (const p of ps.slice(i)) { const n = el('p', { dir: p.rtl ? 'rtl' : 'ltr', textContent: p.text }); n._t = p.text; n._s = p.start; n._d = dim(p); if (n._d) n.replaceChildren(p.text.slice(0, -n._d), el('span', { className: 'partial', textContent: part.text })); if (S.stamps) n.dataset.t = clock(p.start); ed.append(n); }
   if (!live) ed.scrollTop = 0; else if (low) ed.scrollTop = ed.scrollHeight;
 }
 async function select(j) { stash(); cur = j; jobs.forEach(row); await render(j); sync(); }
@@ -157,12 +160,12 @@ ed.addEventListener('drop', e => e.preventDefault());
 
 function sync() {
   const j = cur, busy = !!run, can = j && j.segs.length && j !== run;
-  $('#go').textContent = busy ? 'إلغاء' : 'تحويل'; $('#go').disabled = busy ? cancelling : !jobs.length; $('#go').classList.toggle('stop', busy);
-  for (const s of ['#lang', '#terms']) $(s).disabled = busy;
+  $('#go').textContent = run?.live && run.on && !run.end ? 'إيقاف التسجيل' : busy ? 'إلغاء' : 'تحويل'; $('#rec').hidden = busy; $('#go').disabled = busy ? cancelling : !jobs.length; $('#go').classList.toggle('stop', busy);
+  $('#lang').disabled = busy; $('#terms').disabled = busy || (S.model === 'nano' && B.nanoLangs.includes(S.lang));
   ed.contentEditable = !!can; $('#copyBtn').disabled = !(j && j.segs.length); $('#saveBtn').disabled = !can; $('#openBtn').disabled = !j;
   $('#saveBtn').textContent = j?.dirty || ed.dataset.touched ? 'حفظ التعديلات' : 'حفظ';
   $('#docTitle bdi').textContent = j ? nice(j.name) : 'النص';
-  const m = []; if (j?.duration) m.push(`المدة ${clock(j.duration)}`); if (j?.saved.length) m.push('حُفظ باسم ' + j.saved.map(p => '\u2068' + nice(p.split('\\').pop()) + '\u2069').join(' و')); if (j?.warn) m.push(j.warn);
+  const m = []; if (j?.duration) m.push(`المدة ${clock(j.duration)}`); if (j?.saved.length) m.push('حُفظ باسم ' + j.saved.map(p => '\u2068' + nice(p.split('\\').pop()) + '\u2069').join(' و')); if (j?.warn) m.push(j.warn); if (j?.live && j.mic) m.push('\u2068' + j.mic + '\u2069');
   $('#docMeta').textContent = m.join(' · '); $('#clearBtn').disabled = !jobs.some(x => x.state === 'done');
 }
 
@@ -195,11 +198,50 @@ async function next() {
   cancelling = false; run = null;
   const j = queue.shift();
   if (!j) { invoke('awake', { on: false }); draw(); if (S.open_folder && batch.length) invoke('reveal', { path: batch[0] }).catch(() => {}); return; }
-  run = j; Object.assign(j, { segs: [], text: null, dirty: false, saved: [], warn: '', duration: 0, pct: null }); delete ed.dataset.touched;
+  run = j; Object.assign(j, { live: false, part: null, segs: [], text: null, dirty: false, saved: [], warn: '', duration: 0, pct: null }); delete ed.dataset.touched;
   status(j, 'running', 'جارٍ التجهيز…'); cur = j; jobs.forEach(row); ed.replaceChildren(); sync(); j.li.scrollIntoView({ block: 'nearest' });
   try { await invoke('transcribe', { id: j.id, path: j.path }); } catch (e) { status(j, 'error', String(e)); next(); }
 }
-let liveT; const live = j => { liveT ??= setTimeout(() => { liveT = null; if (cur === j && run === j) render(j, true); sync(); }, 350); };
+/** تسجيل من الميكروفون مع الكتابة أثناء الكلام. يُحفظ الصوت أولًا بأول، فيبقى حتى لو توقفت الكتابة. */
+async function record() {
+  if (run) return; stash();
+  if (S.terms !== $('#terms').value) await set({ terms: $('#terms').value }); else await saveT;
+  if (!B.modelReady) return welcome();
+  const nano = B.models.find(m => m.id === 'nano'), slow = S.model !== 'nano' && !nano.ready && B.nanoLangs.includes(S.lang) && (!B.strong || S.accel === 'cpu');
+  if (slow) {
+    const a = await ask('الكتابة ستتأخر على هذا الجهاز', `النموذج الحالي يتأخر ثوانيَ كثيرة عن الكلام بلا كرت شاشة قوي. النموذج السريع (${gb(nano.size)}) يكتب أولًا بأول.`, [], [['تحميل النموذج السريع', 'dl'], ['التسجيل بالنموذج الحالي', 'go'], ['رجوع', null]]);
+    if (a === 'dl') { openSettings('model'); return Object.values(dl).some(x => x.on) || nano.ready ? null : download('nano'); }
+    if (a !== 'go') return;
+  }
+  if (run) return;
+  let f; try { f = await invoke('new_recording'); } catch (e) { return fail(e); }
+  const j = { id: nextId++, ...f, live: true, state: 'running', status: 'جارٍ تشغيل النموذج…', segs: [], saved: [], text: null, dirty: false, duration: 0, pct: null, peak: 0 };
+  jobs.push(j); run = cur = j; cancelling = false; queue = []; batch = []; notice(''); if (S.awake) invoke('awake', { on: true });
+  delete ed.dataset.touched; ed.replaceChildren(); draw(); j.li.scrollIntoView({ block: 'nearest' }); $('#go').focus();
+  try { await invoke('record', { id: j.id, path: j.path }); } catch (e) { noRecord(j, String(e)); }
+}
+/** لم يبدأ التسجيل أصلًا: لا يبقى في القائمة ملف غير موجود. */
+async function noRecord(j, msg) { jobs = jobs.filter(x => x !== j); if (cur === j) cur = null; await next(); await select(jobs.at(-1) ?? null); if (msg) ask('تعذّر التسجيل', msg, [], [['حسنًا', 1]]); }
+function finish() { run.end = true; run.pct = null; status(run, 'running', 'يكتب آخر ما سمعه…'); sync(); invoke('finish'); }
+/** أحداث التسجيل. يعيد true إذا عولج الحدث هنا. */
+function onLive(j, m) {
+  if (m.ev === 'mic') { j.on = true; j.mic = m.name; j.pct = 0; status(j, 'running', 'يستمع · 00:00'); sync(); }
+  else if (m.ev === 'level') {
+    j.duration = m.t; j.peak = Math.max(j.peak, m.level); if (j.end) return true;
+    j.pct = Math.min(100, Math.sqrt(m.level) * 110);
+    status(j, 'running', m.t > 4 && j.peak < .004 ? 'لا يصل صوت من الميكروفون. تأكد أنه غير مكتوم.' : `يستمع · ${clock(m.t)}`);
+  }
+  else if (m.ev === 'partial' || m.ev === 'segment') {
+    const s = m.text ? { start: m.start, end: m.end, text: m.text } : null;
+    if (m.ev === 'segment') { if (s) j.segs.push(s); j.part = null; } else j.part = s;
+    live(j, 60);
+  }
+  else if (m.ev === 'cancelled' || (m.ev === 'error' && !j.on)) { j.part = null; if (!j.on) { noRecord(j, m.msg); return true; } return false; }
+  else if (m.ev === 'done') { j.duration = m.duration; j.warn = m.warn || ''; j.part = null; return false; }
+  else return false;
+  return true;
+}
+let liveT; const live = (j, ms = 350) => { liveT ??= setTimeout(() => { liveT = null; if (cur === j && run === j) render(j, true); sync(); }, ms); };
 listen('engine', async ({ payload: m }) => {
   const j = run;
   if (m.ev === 'loading') { if (j) status(j, 'running', 'جارٍ تشغيل النموذج…'); return; }
@@ -207,6 +249,7 @@ listen('engine', async ({ payload: m }) => {
   if (m.ev === 'fatal') { queue = []; if (j) status(j, 'error', m.msg); return next(); }
   if (!j || m.id !== j.id) return;
   if (cancelling && m.ev !== 'cancelled' && m.ev !== 'done' && m.ev !== 'error') return;
+  if (j.live && onLive(j, m)) return;
   if (m.ev === 'decoding') status(j, 'running', 'جارٍ قراءة الصوت…');
   else if (m.ev === 'started') { j.duration = m.duration; j.warn = m.warn || ''; j.t0 = performance.now(); status(j, 'running', 'جارٍ التفريغ…'); sync(); }
   else if (m.ev === 'restart') { j.segs = []; j.pct = null; status(j, 'running', 'إعادة المحاولة على المعالج…'); render(j); }
@@ -216,11 +259,12 @@ listen('engine', async ({ payload: m }) => {
     const el = (performance.now() - j.t0) / 1000, left = f > .02 && el > 8 ? el / f - el : 0;
     status(j, 'running', `${Math.floor(j.pct)}% · ${clock(m.done)} من ${clock(j.duration)}` + (left > 5 ? ` · يتبقى نحو ${left < 90 ? Math.ceil(left / 10) * 10 + ' ثانية' : mins(Math.ceil(left / 60))}` : ''));
   }
-  else if (m.ev === 'error') { status(j, 'error', m.msg); if (cancelling) queue = []; next(); }
-  else if (m.ev === 'cancelled') { status(j, 'cancelled', j.segs.length ? 'أُلغي. ما ظهر من النص لم يُحفظ.' : 'أُلغي'); const c = j; await next(); if (cur === c) await render(c); sync(); }
+  else if (m.ev === 'error') { status(j, 'error', m.msg); if (cancelling) queue = []; const c = j; await next(); if (cur === c) await render(c); sync(); }
+  else if (m.ev === 'cancelled') { status(j, 'cancelled', j.live ? 'أُوقفت الكتابة. التسجيل محفوظ، اضغط تحويل لكتابته.' : j.segs.length ? 'أُلغي. ما ظهر من النص لم يُحفظ.' : 'أُلغي'); const c = j; await next(); if (cur === c) await render(c); sync(); }
   else if (m.ev === 'done') {
+    if (j.live && !j.segs.length) { status(j, 'done', 'لم يُسمع كلام. الصوت محفوظ.'); if (cur === j) await render(j, true); return next(); }
     const err = await write(j, j.over || []);
-    status(j, err ? 'error' : 'done', err ? 'انتهى التفريغ لكن لم يُحفظ. ' + err : j.segs.length ? `تم خلال ${clock(m.took)}` : 'لم يُعثر على كلام في هذا المقطع');
+    status(j, err ? 'error' : 'done', err ? 'انتهى التفريغ لكن لم يُحفظ. ' + err : j.live ? `حُفظ التسجيل والنص · ${clock(j.duration)}` : j.segs.length ? `تم خلال ${clock(m.took)}` : 'لم يُعثر على كلام في هذا المقطع');
     if (cur === j) await render(j, true); next();
   }
 });
@@ -297,7 +341,7 @@ async function applyUpdate() {
   $('#updNow').onclick = applyUpdate; $('#updLater').onclick = () => { updOff = true; clearInterval(updT); $('#update').hidden = true; }; $('#updCheck').onclick = () => checkUpdate(true);
   $('#pickBtn').onclick = $('#addBtn').onclick = browse;
   $('#clearBtn').onclick = async () => { for (const j of jobs.filter(x => x.state === 'done')) await drop(j); };
-  $('#go').onclick = () => run ? cancel() : start();
+  $('#go').onclick = () => !run ? start() : run.live && run.on && !run.end ? finish() : cancel(); $('#rec').onclick = record;
   $('#copyBtn').onclick = copy; $('#saveBtn').onclick = save;
   $('#openBtn').onclick = () => invoke('reveal', { path: cur.saved[0] || S.folder || cur.path }).catch(fail);
   addEventListener('keydown', e => { if (!e.ctrlKey || $('dialog[open]')) return; if (e.code === 'KeyS') { e.preventDefault(); save(); } if (e.code === 'KeyO') { e.preventDefault(); browse(); } if (e.code === 'KeyR' || e.code === 'KeyP') e.preventDefault(); });
@@ -307,12 +351,16 @@ async function applyUpdate() {
   w.onCloseRequested(async e => {
     stash(); if (!run && !jobs.some(j => j.dirty)) { e.preventDefault(); return invoke('quit'); }
     e.preventDefault(); if ($('#ask').open) return;
-    if (run ? await ask('التحويل ما زال جاريًا', 'إذا أغلقت التطبيق الآن فسيتوقف التحويل ولن يُحفظ نص المقطع الحالي.', [], [['إغلاق على أي حال', true], ['متابعة التحويل', false]])
+    if (run?.live ? await ask('التسجيل ما زال جاريًا', 'إذا أغلقت التطبيق الآن فسيبقى ملف الصوت محفوظًا، لكن النص لن يُحفظ.', [], [['إغلاق على أي حال', true], ['متابعة التسجيل', false]])
+      : run ? await ask('التحويل ما زال جاريًا', 'إذا أغلقت التطبيق الآن فسيتوقف التحويل ولن يُحفظ نص المقطع الحالي.', [], [['إغلاق على أي حال', true], ['متابعة التحويل', false]])
       : await ask('تعديلات غير محفوظة', 'لديك تعديلات لم تُحفظ. هل تغلق دون حفظها؟', jobs.filter(j => j.dirty).map(j => j.name), [['إغلاق دون حفظ', true], ['رجوع', false]])) invoke('quit');
   });
   listen('open-files', ({ payload }) => add(payload));
   await w.show();
   if (B.args.length) await add(B.args);
+  if (B.modelReady && !S.hint && !B.strong && S.model !== 'nano' && !B.models.find(m => m.id === 'nano').ready) {
+    set({ hint: true }); ask('نموذج أسرع لجهازك', 'جهازك بلا كرت شاشة قوي. النموذج السريع الجديد (528 ميجابايت) أسرع بنحو ثماني مرات على المعالج، ودقته أقل قليلًا. نموذجك الحالي يبقى كما هو.', [], [['تحميل النموذج السريع', true], ['لاحقًا', false]]).then(a => { if (a) { openSettings('model'); download('nano'); } });
+  }
   if (!B.modelReady) welcome(); else (jobs.length ? $('#go') : $('#pickBtn')).focus();
   const auto = () => S.updates !== 'off' && checkUpdate(); setTimeout(auto, 3000); setInterval(auto, 6 * 3600e3);
 })().catch(e => { document.body.textContent = 'تعذّر تشغيل الواجهة: ' + e; tw.getCurrentWindow().show(); });

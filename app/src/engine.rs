@@ -10,13 +10,15 @@ pub struct Config { pub model: PathBuf, pub gpu: bool, pub fast: Option<bool>, p
 struct Proc { child: Child, stdin: ChildStdin, cfg: Config, kind: usize }
 
 #[derive(Default)]
-struct State { proc: Option<Proc>, gen: u64, job: Option<Value>, cancelled: bool, jobs: u64, skip_gpu: bool, note: Option<String> }
+struct State { proc: Option<Proc>, gen: u64, job: Option<Value>, cancelled: bool, jobs: u64, skip_gpu: bool, note: Option<String>, mic: bool }
 
 #[derive(Clone)]
 pub struct Engine { st: Arc<Mutex<State>>, dir: PathBuf, log: PathBuf, app: AppHandle }
 
 /// بالترتيب: كرت الشاشة (Vulkan)، ثم معالج حديث، ثم معالج قديم بلا AVX2
 const EXES: [&str; 3] = ["mufarregh-engine-gpu.exe", "mufarregh-engine.exe", "mufarregh-engine-compat.exe"];
+
+const CUT: &str = "توقفت الكتابة فجأة، لكن التسجيل محفوظ حتى تلك اللحظة. اضغط تحويل لكتابته.";
 
 impl Engine {
     pub fn new(app: AppHandle, dir: PathBuf, log: PathBuf) -> Self { Engine { st: Default::default(), dir, log, app } }
@@ -25,7 +27,8 @@ impl Engine {
     pub fn has_gpu_build(&self) -> bool { self.dir.join(EXES[0]).exists() }
 
     fn pick(&self, cfg: &Config, skip_gpu: bool) -> usize {
-        if cfg.gpu && !skip_gpu && self.has_gpu_build() && vulkan() { return 0 }
+        let nano = cfg.model.extension().is_some_and(|e| e == "gguf"); // النموذج السريع مصمم للمعالج
+        if cfg.gpu && !nano && !skip_gpu && self.has_gpu_build() && vulkan() { return 0 }
         let modern = is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c") && is_x86_feature_detected!("bmi2");
         if modern { 1 } else { 2 }
     }
@@ -33,6 +36,7 @@ impl Engine {
     pub fn submit(&self, cfg: Config, job: Value) -> Result<(), String> {
         let mut s = self.st.lock().unwrap();
         s.cancelled = false;
+        s.mic = false;
         s.jobs += 1;
         s.job = Some(job.clone());
         if s.proc.as_ref().is_some_and(|p| p.cfg != cfg) { kill(&mut s); s.skip_gpu = false; s.note = None }
@@ -69,6 +73,7 @@ impl Engine {
             if s.gen != gen { return }
             let gpu = s.proc.as_ref().is_some_and(|p| p.kind == 0);
             match v["ev"].as_str().unwrap_or("") {
+                "mic" => s.mic = true,
                 "ready" => { v["note"] = json!(s.note.clone()) }
                 "fatal" | "failed" if gpu => return self.fallback(&mut s),
                 "fatal" => { kill(&mut s); s.job = None }
@@ -86,10 +91,10 @@ impl Engine {
         if gpu && s.job.is_some() && !s.cancelled { return self.fallback(&mut s) }
         kill(&mut s);
         if let Some(j) = s.job.take() {
-            let c = s.cancelled;
+            let (c, mic) = (s.cancelled, s.mic);
             drop(s);
             self.send(if c { json!({"ev":"cancelled","id":j["id"]}) } else {
-                json!({"ev":"error","id":j["id"],"msg":"توقف محرك التفريغ فجأة، وغالبًا لأن ذاكرة الجهاز لا تكفي. أغلق بعض البرامج أو جرّب النموذج الخفيف."}) });
+                json!({"ev":"error","id":j["id"],"msg":if mic { CUT } else { "توقف محرك التفريغ فجأة، وغالبًا لأن ذاكرة الجهاز لا تكفي. أغلق بعض البرامج أو جرّب النموذج السريع." }}) });
         }
     }
 
@@ -99,11 +104,17 @@ impl Engine {
         s.skip_gpu = true;
         s.note = Some("تعذّر استخدام كرت الشاشة".into());
         let Some(j) = s.job.clone() else { return };
+        if s.mic { s.job = None; return self.send(json!({"ev":"error","id":j["id"],"msg":CUT})) } // لا يُعاد تسجيل بدأ
         self.send(json!({"ev":"restart","id":j["id"]}));
         match self.spawn(s, cfg) {
             Ok(()) => { if let Some(p) = s.proc.as_mut() { let _ = writeln!(p.stdin, "{j}"); } }
             Err(m) => { s.job = None; self.send(json!({"ev":"error","id":j["id"],"msg":m})) }
         }
+    }
+
+    /// ينهي التسجيل المباشر. يكتب المحرك ما بقي ثم يرسل done.
+    pub fn finish(&self) {
+        if let Some(p) = self.st.lock().unwrap().proc.as_mut() { let _ = writeln!(p.stdin, "{{\"cmd\":\"stop\"}}"); }
     }
 
     /// يطلب التوقف، وإن لم يستجب المحرك خلال ثانيتين تُنهى عمليته.

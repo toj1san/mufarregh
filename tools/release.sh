@@ -7,6 +7,7 @@ export TAURI_SIGNING_PRIVATE_KEY="$(cat "${MUFARREGH_KEY:-$HOME/.tauri/mufarregh
 V=$(python -c "import json;print(json.load(open('app/tauri.conf.json',encoding='utf-8'))['version'])")
 [ -z "$(git status --porcelain)" ] || { echo "توجد تغييرات غير مسجلة في git"; exit 1; }
 for v in fast compat gpu; do bash build-engine.sh $v; done
+for v in fast compat; do bash build-nano.sh $v; done
 cp target/fast/release/mufarregh-engine.exe app/resources/
 for v in compat gpu; do cp target/$v/release/mufarregh-engine.exe app/resources/mufarregh-engine-$v.exe; done
 cargo test --release -p mufarregh

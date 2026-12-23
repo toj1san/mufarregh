@@ -10,6 +10,7 @@
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
 </svg>
 
@@ -44,11 +45,14 @@
     <div class="quick" id="quick">
       <label for="lang">لغة المقطع</label>
       <select id="lang"></select>
-      <label for="terms">أسماء ومصطلحات متوقعة <span class="muted">(اختياري، يحسّن الدقة)</span></label>
+      <label for="terms">أسماء ومصطلحات متوقعة <span class="muted" id="termsHint"></span></label>
       <input id="terms" maxlength="300" placeholder="مثل: سابك، رهف، GitHub" autocomplete="off" spellcheck="false">
       <p class="muted dest" id="dest"></p>
     </div>
-    <button id="go" class="primary" disabled>تحويل</button>
+    <div class="actions">
+      <button id="go" class="primary" disabled>تحويل</button>
+      <button id="rec" title="يكتب كلامك أثناء التسجيل من الميكروفون"><svg><use href="#i-mic"/></svg>تسجيل مباشر</button>
+    </div>
   </section>
 
   <section class="doc" aria-label="النص">
@@ -56,7 +60,7 @@
       <h2 id="docTitle"><bdi>النص</bdi></h2>
       <p id="docMeta" class="muted"></p>
     </div>
-    <div id="editor" class="editor" role="textbox" aria-multiline="true" aria-label="النص المفرّغ" spellcheck="false" data-empty="يظهر النص هنا أثناء التحويل، ويمكنك تعديله بعد الانتهاء."></div>
+    <div id="editor" class="editor" role="textbox" aria-multiline="true" aria-label="النص المفرّغ" spellcheck="false" data-empty="يظهر النص هنا أثناء التحويل أو التسجيل، ويمكنك تعديله بعد الانتهاء."></div>
     <div class="docbar">
       <button id="copyBtn" disabled>نسخ النص</button>
       <button id="saveBtn" disabled>حفظ</button>
@@ -111,7 +115,7 @@
       </div>
       <div role="tabpanel" data-pane="about">
         <p><strong>مفرّغ</strong> <bdi id="ver"></bdi></p>
-        <p>يحوّل الصوت والفيديو إلى نص على جهازك. لا يُرفع أي مقطع إلى الإنترنت، ويتصل التطبيق بالشبكة لأمرين فقط: تحميل نموذج تطلبه، والبحث عن تحديث للتطبيق.</p>
+        <p>يحوّل الصوت والفيديو إلى نص على جهازك. لا يُرفع أي مقطع إلى الإنترنت، ويتصل التطبيق بالشبكة لأمرين فقط: تحميل نموذج تطلبه، والبحث عن تحديث للتطبيق. ولا يعمل الميكروفون إلا أثناء «تسجيل مباشر».</p>
         <fieldset><legend>التحديثات</legend>
           <div class="seg" data-set="updates"><label><input type="radio" name="updates" value="auto">تلقائية</label><label><input type="radio" name="updates" value="ask">اسألني قبل التثبيت</label><label><input type="radio" name="updates" value="off">متوقفة</label></div>
           <p><button id="updCheck">البحث عن تحديث</button> <span id="updState" class="muted" role="status"></span></p>
@@ -119,7 +123,7 @@
         <p>التفريغ الآلي يخطئ أحيانًا، خصوصًا في الأسماء والكلام المتداخل والصوت المشوش. راجع النص قبل اعتماده.</p>
         <p class="muted">لإزالة التطبيق: إعدادات ويندوز ← التطبيقات ← <bdi>Mufarregh</bdi> ← إلغاء التثبيت.</p>
         <button id="dataBtn">فتح مجلد بيانات التطبيق</button> <button id="resetBtn" class="quiet">إعادة الإعدادات الأصلية</button>
-        <p class="muted small">يستخدم whisper.cpp ونماذج Whisper من OpenAI وSilero VAD (رخصة MIT) وخط IBM Plex Sans Arabic (رخصة OFL).</p>
+        <p class="muted small">يستخدم whisper.cpp وtranscribe.cpp ونماذج Whisper من OpenAI وSilero VAD (رخصة MIT) ونموذج Cohere Transcribe 2.0 nano (رخصة Apache-2.0) وخط IBM Plex Sans Arabic (رخصة OFL).</p>
       </div>
     </div>
   </div>
